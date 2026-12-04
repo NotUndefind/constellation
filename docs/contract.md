@@ -13,6 +13,11 @@ Commandes Tauri (`invoke`) et événements (`listen`). Les champs sont en camelC
 | `known_devices` | — | `Device[]` (tous hors ligne au démarrage) |
 | `update_device` | `key, customName?, note?` | `Device` |
 | `forget_device` | `key` | — |
+| `inspect_device` | `key` | `Device` avec `websites` et `webHost` à jour (lu à la demande, au clic) |
+| `set_icon` | `key`, `icon?` (nom d'icône Lucide, null = icône automatique) | `Device` |
+| `set_color` | `key`, `color?` (nom de la palette, null = couleur du type) | `Device` |
+| `group_devices` | `host`, `keys[]` | `Device[]` modifiés |
+| `ungroup_devices` | `keys[]` | `Device[]` modifiés |
 | `set_parent` | `key`, `mode` (`"auto"` \| `"none"` \| `"host"`), `host?` (clé de l'hôte, requis si `mode = "host"`) | `Device[]` modifiés |
 | `start_scan` | `range?` (null = plage du réseau), `live` | plage scannée (texte) |
 | `stop_scan` | — | — |
@@ -34,7 +39,8 @@ Commandes Tauri (`invoke`) et événements (`listen`). Les champs sont en camelC
 `latencyMs`, `isGateway`, `isSelf`, `customName`, `note`, `firstSeen`, `lastSeen`, `name` (calculé), `webUrl`,
 `hypervisor` (Proxmox, VMware… déduit du préfixe MAC, sinon null), `hostOf` (hyperviseur hébergé si la machine est un hôte, sinon null),
 `parentKey` (clé de l'hôte auquel l'appareil est rattaché), `manualParent` (rattachement choisi à la main),
-`detached` (l'utilisateur a demandé de ne jamais regrouper cet appareil).
+`detached` (l'utilisateur a demandé de ne jamais regrouper cet appareil), `customIcon` (nom d'icône Lucide choisi, sinon null), `customColor` (nom de couleur de la palette, sinon null),
+`websites[{ url, link, port, https, title, server, status }]` (`link` = adresse avec le nom DNS vérifié), `webHost` (nom DNS/Bonjour qui renvoie bien vers l'IP).
 
 ## Settings
 
