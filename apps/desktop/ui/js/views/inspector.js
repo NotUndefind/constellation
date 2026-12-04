@@ -2,10 +2,11 @@
 
 import { api } from '../api.js';
 import { state, on, emit } from '../store.js';
-import { h, fill, svgIcon, button, pill, kindGlyph, copyText, openSheet, statusDot, toast } from '../ui.js';
+import { h, fill, svgIcon, button, pill, kindGlyph, copyText, openSheet, statusDot, toast, spinner as spinnerEl } from '../ui.js';
 import { formatLatency, relativeDate, fullDate } from '../format.js';
 import { childrenOf, ipSpan } from '../table-model.js';
-import { updateDevice, forgetDevice, setParent } from '../actions.js';
+import { updateDevice, forgetDevice, setParent, inspectDevice } from '../actions.js';
+import { openIconPicker } from './icon-picker.js';
 
 function infoRow(key, value, { copy, mono, extra } = {}) {
   const empty = value == null || value === '';
@@ -60,10 +61,12 @@ function parentPicker(d, all) {
     h('option', { value: 'none' }, 'Aucun (jamais regrouper)'),
     h('optgroup', { label: 'Rattacher à…' }, hosts.map((x) => h('option', { value: `host:${x.key}` }, `${x.name}${x.ip ? ' — ' + x.ip : ''}${x.hostOf ? ' (hôte ' + x.hostOf + ')' : ''}`))));
   sel.value = current;
-  sel.addEventListener('change', () => {
+  sel.addEventListener('change', async () => {
     const v = sel.value;
-    if (v.startsWith('host:')) setParent(d.key, 'host', v.slice(5));
-    else setParent(d.key, v);
+    if (v.startsWith('host:')) await setParent(d.key, 'host', v.slice(5));
+    else await setParent(d.key, v);
+    // L'appareil a pu passer sous un hôte replié : on le garde visible et sélectionné.
+    emit('select', d.key);
   });
   return h('span', { class: 'select-wrap' }, sel);
 }
@@ -83,11 +86,11 @@ export function mountInspector(el) {
     const parent = d.parentKey && state.devices.get(d.parentKey);
 
     const head = h('header', { class: 'insp-head' },
-      kindGlyph(d.kind, 44),
+      h('button', { type: 'button', class: 'glyph-btn', title: 'Changer l\'icône et la couleur', 'aria-label': 'Changer l\'icône et la couleur', onClick: () => openIconPicker(d) }, kindGlyph(d, 44)),
       h('div', { style: 'min-width:0' },
         h('h1', { class: 'insp-name' }, d.name),
         h('div', { class: 'insp-sub' },
-          h('span', null, d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `VM ${d.hypervisor}` : d.kindLabel),
+          h('span', null, d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `Hébergée · ${d.hypervisor}` : d.kindLabel),
           d.vendor && h('span', null, d.vendor), d.model && h('span', null, d.model))),
       h('div', { class: 'insp-actions' },
         h('button', { type: 'button', class: 'icon-btn', title: 'Renommer (⌘E)', 'aria-label': 'Renommer', onClick: () => editDevice(d) }, svgIcon('edit')),
@@ -107,7 +110,7 @@ export function mountInspector(el) {
       infoRow('Adresse IP', d.ip, { copy: true, mono: true }),
       infoRow('Adresse MAC', d.mac, { copy: true, mono: true, extra: d.randomMac && pill('privée', 'orange') }),
       infoRow('Fabricant', d.vendor || (d.randomMac ? 'Inconnu (MAC privée)' : null)),
-      d.hypervisor && infoRow('Virtualisation', `VM ${d.hypervisor}`),
+      d.hypervisor && infoRow('Hébergement', `${d.hypervisor} (VM, LXC ou conteneur)`),
       h('li', { class: 'info-row' }, h('span', { class: 'info-key' }, 'Hébergé sur'),
         h('span', { class: 'info-val' }, parent ? h('button', { type: 'button', class: 'host-link', onClick: () => emit('select', parent.key) }, `${parent.name} — ${parent.ip}`) : h('span', { class: 'muted' }, kids.length ? 'c\'est un hôte' : '—')),
         h('span')),
@@ -123,6 +126,24 @@ export function mountInspector(el) {
     const services = d.services?.length ? group('Services', h('div', null, d.services.map((s) => h('div', { class: 'svc-row' },
       h('span', { class: 'row-text' }, h('span', null, s.label), h('span', { class: 'svc-type' }, s.kind)),
       s.port ? h('span', { class: 'svc-port num' }, `port ${s.port}`) : h('span')))), d.services.length) : null;
+
+    const busy = state.inspecting.has(d.key);
+    const refresh = d.online ? h('button', { type: 'button', class: 'icon-btn grp-act', title: 'Relire les sites web', 'aria-label': 'Relire les sites web', disabled: busy, onClick: () => inspectDevice(d.key, { force: true }) }, svgIcon('refresh', 13)) : null;
+    const siteRows = (d.websites || []).map((w) => {
+      const link = w.link || w.url;
+      return h('div', { class: 'site-row' },
+        h('span', { class: 'row-text', style: 'min-width:0' },
+          h('span', { class: 'site-title' }, w.title || 'Sans titre'),
+          h('a', { class: 'site-url web-link', href: link, title: `Ouvrir ${link}`, onClick: (e) => { e.preventDefault(); api.openUrl(link).catch((err) => toast(String(err), 'red')); } }, link),
+          w.server || w.status >= 400 ? h('span', { class: 'site-meta' }, [w.server, w.status >= 400 ? `erreur ${w.status}` : null].filter(Boolean).join(' · ')) : null),
+        h('button', { type: 'button', class: 'icon-btn', title: `Ouvrir ${link}`, 'aria-label': `Ouvrir ${link}`, onClick: () => api.openUrl(link).catch((e) => toast(String(e), 'red')) }, svgIcon('open', 14)));
+    });
+    const sites = (d.online || siteRows.length) ? h('section', { class: 'grp' },
+      h('div', { class: 'grp-head grp-head--static' }, h('h2', { class: 'grp-title' }, 'Sites web'),
+        siteRows.length ? h('span', { class: 'grp-count' }, siteRows.length) : null, h('span', { style: 'margin-left:auto' }), refresh),
+      busy ? h('div', { class: 'site-row muted' }, h('span', { class: 'site-pending' }, spinnerEl(), 'Recherche des sites web…'))
+        : siteRows.length ? h('div', null, siteRows)
+        : h('div', { class: 'site-row muted' }, state.inspected.has(d.key) ? 'Aucun site web sur les ports courants.' : 'Pas encore inspecté.')) : null;
 
     const history = group('Historique', h('ul', { class: 'info' },
       infoRow('Première fois', fullDate(d.firstSeen)),
@@ -141,10 +162,15 @@ export function mountInspector(el) {
 
     fill(el, head, h('div', { class: 'insp-body' },
       stateLine, d.note && h('p', { class: 'insp-note' }, d.note),
-      hosted, network, names, services, history), foot);
+      hosted, network, sites, names, services, history), foot);
   }
 
-  on('selection-changed', render);
+  on('selection-changed', () => {
+    render();
+    // Détails lus à la demande, seulement pour un appareil seul sélectionné.
+    if (state.selection.keys.size <= 1 && state.selected) inspectDevice(state.selected);
+  });
+  on('inspect-changed', (key) => { if (key === state.selected) render(); });
   on('devices-changed', (d) => { if (!d || d.key === state.selected || d.parentKey === state.selected || state.devices.get(state.selected)?.parentKey === d.key) render(); });
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && !document.querySelector('dialog[open]')) {

@@ -44,12 +44,62 @@ export async function updateDevice(key, customName, note) {
   return d;
 }
 
+/** Détails lus au clic (sites web, nom DNS vérifié) : ne ralentit pas le scan. */
+export async function inspectDevice(key, { force = false } = {}) {
+  const d = state.devices.get(key);
+  if (!d?.online || !d.ip || state.inspecting.has(key) || (!force && state.inspected.has(key))) return;
+  state.inspecting.add(key);
+  emit('inspect-changed', key);
+  try {
+    const fresh = await api.inspectDevice(key);
+    state.devices.set(fresh.key, fresh);
+    state.inspected.add(key);
+    emit('devices-changed', fresh);
+  } catch (err) {
+    toast(`Inspection impossible : ${err}`, 'red');
+  } finally {
+    state.inspecting.delete(key);
+    emit('inspect-changed', key);
+  }
+}
+
+/** icon : nom Lucide, ou null pour l'icône automatique. */
+export async function setIcon(key, icon) {
+  try {
+    const d = await api.setIcon(key, icon);
+    state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
+    emit('devices-changed', d);
+  } catch (err) {
+    toast(`Icône non enregistrée : ${err}`, 'red');
+  }
+}
+
+export async function setColor(key, color) {
+  try {
+    const d = await api.setColor(key, color);
+    state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
+    emit('devices-changed', d);
+  } catch (err) {
+    toast(`Couleur non enregistrée : ${err}`, 'red');
+  }
+}
+
+const applyChanged = (changed) => { for (const d of changed) { state.devices.set(d.key, d); emit('devices-changed', d); } };
+
+export async function groupDevices(host, keys) {
+  try { applyChanged(await api.groupDevices(host, keys)); return true; }
+  catch (err) { toast(`Regroupement impossible : ${err}`, 'red'); return false; }
+}
+
+export async function ungroupDevices(keys) {
+  try { const changed = await api.ungroupDevices(keys); applyChanged(changed); return changed.length; }
+  catch (err) { toast(`Dégroupement impossible : ${err}`, 'red'); return 0; }
+}
+
 /** mode : 'auto' | 'none' | 'host' (avec host = clé de l'hôte). */
 export async function setParent(key, mode, host = null) {
   try {
-    const changed = await api.setParent(key, mode, host);
-    for (const d of changed) state.devices.set(d.key, d);
-    emit('devices-changed', changed[0]);
+    applyChanged(await api.setParent(key, mode, host));
   } catch (err) {
     toast(`Rattachement impossible : ${err}`, 'red');
   }

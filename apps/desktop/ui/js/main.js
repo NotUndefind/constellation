@@ -6,6 +6,9 @@ import { toast } from './ui.js';
 import { startScan, stopScan } from './actions.js';
 import { mountTable } from './views/table.js';
 import { openSettings } from './views/settings.js';
+import { loadIcons } from './icons.js';
+import { openGroupSheet, ungroupSelection } from './views/group-sheet.js';
+import { parseWidths, clampInspector } from './columns.js';
 
 const root = document.documentElement;
 let view;
@@ -25,6 +28,11 @@ document.addEventListener('keydown', (e) => {
   if (k === 'r') { e.preventDefault(); state.scan.running ? stopScan() : startScan(); }
   if (k === 'd') { e.preventDefault(); view.toggleInspector(); }
   if (k === ',') { e.preventDefault(); openSettings(); }
+  if (k === 'g') {
+    e.preventDefault();
+    const keys = [...state.selection.keys];
+    if (e.shiftKey) ungroupSelection(keys); else openGroupSheet(keys);
+  }
 });
 
 // ---------- Événements du moteur ----------
@@ -54,6 +62,9 @@ function onScanEvent(ev) {
 
 async function init() {
   if (isMock) root.classList.add('is-browser');
+  state.colWidths = parseWidths(state.colWidths);
+  state.inspectorWidth = clampInspector(state.inspectorWidth);
+  await loadIcons();
   state.settings = await api.getSettings().catch(() => ({ theme: 'system', customRange: null, liveInterval: 30, showOffline: true }));
   applyTheme();
   on('settings-changed', applyTheme);

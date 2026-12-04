@@ -31,6 +31,7 @@ function sortValue(d, col) {
     case 'vendor': return d.vendor || null;
     case 'kind': return d.kindLabel || null;
     case 'note': return d.note || null;
+    case 'web': return d.websites?.length ? (d.websites.find((w) => w.title)?.title || d.webUrl) : null;
     default: return d.name || null;
   }
 }
@@ -48,7 +49,7 @@ export function matches(d, query) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return true;
   const hay = [d.name, d.ip, d.mac, d.vendor, d.kindLabel, d.model, d.note, d.dnsName, d.mdnsName, d.mdnsInstance,
-    d.netbiosName, d.hypervisor, d.hostOf, ...(d.services || []).map((s) => s.label)]
+    d.netbiosName, d.hypervisor, d.hostOf, d.webUrl, ...(d.services || []).map((s) => s.label), ...(d.websites || []).map((w) => w.title)]
     .filter(Boolean).join(' ').toLowerCase();
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
@@ -105,7 +106,7 @@ export function buildRows(devices, options = {}) {
       forcedOpen: searching && !expanded.has(root.key),
     });
     if (open) {
-      for (const k of kidsShown) rows.push({ device: k, depth: 1, childCount: 0, onlineChildren: 0, span: k.ip || '', expanded: false, forcedOpen: false });
+      kidsShown.forEach((k, i) => rows.push({ device: k, depth: 1, childCount: 0, onlineChildren: 0, span: k.ip || '', expanded: false, forcedOpen: false, last: i === kidsShown.length - 1 }));
     }
   }
   return rows;

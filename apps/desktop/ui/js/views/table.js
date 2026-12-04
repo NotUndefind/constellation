@@ -8,21 +8,14 @@ import { formatCount, formatLatency, relativeDate, formatDuration } from '../for
 import { buildRows } from '../table-model.js';
 import { startScan, stopScan, saveSettings } from '../actions.js';
 import { mountInspector } from './inspector.js';
+import { COLUMNS, columnWidth, resizeColumn, resetColumn, clampInspector, INSPECTOR } from '../columns.js';
+import { openIconPicker } from './icon-picker.js';
 import { openSettings } from './settings.js';
+import { latencyTone } from '../appearance.js';
+import { nextSelection } from '../selection.js';
+import { openGroupSheet, ungroupSelection } from './group-sheet.js';
 
-/** Colonnes du tableau. `w` = largeur, `fixed` = non masquable. */
-export const COLUMNS = [
-  { key: 'status', label: '', w: 46, fixed: true, sort: 'online' },
-  { key: 'name', label: 'Nom', w: 250, fixed: true, sort: 'name' },
-  { key: 'ip', label: 'Adresse IP', w: 190, sort: 'ip' },
-  { key: 'mac', label: 'Adresse MAC', w: 156, sort: 'mac' },
-  { key: 'vendor', label: 'Fabricant', w: 150, sort: 'vendor' },
-  { key: 'kind', label: 'Type', w: 140, sort: 'kind' },
-  { key: 'latency', label: 'Ping', w: 70, sort: 'latency', num: true },
-  { key: 'services', label: 'Services', w: 200, sort: 'services' },
-  { key: 'note', label: 'Description', w: 200, sort: 'note' },
-  { key: 'lastSeen', label: 'Vu', w: 110, sort: 'lastSeen' },
-];
+export { COLUMNS };
 
 export function mountTable(root) {
   // ---------- Barre d'outils ----------
@@ -61,7 +54,20 @@ export function mountTable(root) {
   const empty = h('div');
   const wrap = h('div', { class: 'table-wrap', tabIndex: -1 }, table, empty);
   const inspectorEl = h('aside', { class: 'inspector', 'aria-label': 'Détail de l\'appareil' });
-  const workspace = h('div', { class: 'workspace' }, wrap, inspectorEl);
+  const inspGrip = h('div', { class: 'insp-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Largeur du détail', title: 'Glisser pour redimensionner · double-clic pour réinitialiser' });
+  const workspace = h('div', { class: 'workspace' }, wrap, inspGrip, inspectorEl);
+  const applyInspectorWidth = () => workspace.style.setProperty('--insp-w', `${clampInspector(state.inspectorWidth)}px`);
+  inspGrip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    inspGrip.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = clampInspector(state.inspectorWidth);
+    document.body.classList.add('is-resizing');
+    const move = (ev) => { state.inspectorWidth = clampInspector(w0 - (ev.clientX - x0)); applyInspectorWidth(); };
+    inspGrip.addEventListener('pointermove', move);
+    inspGrip.addEventListener('pointerup', () => { inspGrip.removeEventListener('pointermove', move); document.body.classList.remove('is-resizing'); persistUi(); }, { once: true });
+  });
+  inspGrip.addEventListener('dblclick', () => { state.inspectorWidth = INSPECTOR.default; applyInspectorWidth(); persistUi(); });
+  applyInspectorWidth();
 
   // ---------- Barre d'état ----------
   const statusbar = h('footer', { class: 'statusbar' });
@@ -70,25 +76,79 @@ export function mountTable(root) {
   const inspector = mountInspector(inspectorEl);
 
   // ---------- Rendu ----------
-  const visibleCols = () => COLUMNS.filter((c) => c.fixed || !state.hiddenCols.has(c.key));
+  const visibleCols = () => COLUMNS.filter((c) => c.fixed || c.required || !state.hiddenCols.has(c.key));
+
+  function applyTableWidth() {
+    const total = visibleCols().reduce((sum, c) => sum + columnWidth(state.colWidths, c), 0);
+    table.style.width = `max(100%, ${total}px)`;
+  }
 
   function renderHead() {
+    applyTableWidth();
     fill(thead, h('tr', null, visibleCols().map((c) => {
       const active = state.sort.col === c.sort;
       const th = h('th', {
-        class: `col-${c.key}${c.num ? ' num' : ''}${c.sort ? ' is-sortable' : ''}`, style: `width:${c.w}px`, scope: 'col',
+        class: `col-${c.key}${c.num ? ' num' : ''}${c.sort ? ' is-sortable' : ''}`, style: `width:${columnWidth(state.colWidths, c)}px`, scope: 'col',
+        dataset: { col: c.key },
         'aria-sort': active ? (state.sort.dir > 0 ? 'ascending' : 'descending') : null,
         title: c.sort ? `Trier par ${c.label || 'statut'}` : null,
       }, c.label, active && h('span', { class: 'sort-arrow' }, state.sort.dir > 0 ? '▲' : '▼'));
-      if (c.sort) th.addEventListener('click', () => {
+      if (c.sort) th.addEventListener('click', (e) => {
+        if (e.target.closest('.col-resizer')) return;
         state.sort = { col: c.sort, dir: active ? -state.sort.dir : 1 };
         persistUi(); renderHead(); renderRows();
       });
+      if (!c.fixed) th.append(resizer(c, th));
       return th;
-    })));
+    }), h('th', { class: 'col-filler', 'aria-hidden': 'true' })));
+  }
+
+  /** Poignée de redimensionnement : glisser pour changer la largeur, double-clic pour la remettre. */
+  function resizer(c, th) {
+    const grip = h('span', { class: 'col-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': `Largeur de la colonne ${c.label}`, title: 'Glisser pour redimensionner · double-clic pour réinitialiser' });
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+      document.body.classList.add('is-resizing');
+      const move = (ev) => {
+        state.colWidths = resizeColumn(state.colWidths, c.key, w0 + ev.clientX - x0);
+        th.style.width = `${columnWidth(state.colWidths, c)}px`;
+        applyTableWidth();
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        document.body.classList.remove('is-resizing');
+        persistUi();
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up, { once: true });
+      grip.addEventListener('pointercancel', up, { once: true });
+    });
+    grip.addEventListener('click', (e) => e.stopPropagation());
+    grip.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      state.colWidths = resetColumn(state.colWidths, c.key);
+      persistUi(); renderHead();
+    });
+    return grip;
   }
 
   const seen = new Set(state.devices.keys());
+  const density = () => state.density === 'compact' ? 'compact' : 'comfortable';
+  const glyphSize = () => (density() === 'compact' ? 18 : 26);
+  /** Petite ligne sous le nom : nom réseau ou modèle, si différent du nom affiché. */
+  const subtitle = (d) => {
+    const alt = d.model || d.mdnsName?.replace(/\.local\.?$/, '') || d.dnsName || d.netbiosName;
+    return alt && alt !== d.name ? alt : null;
+  };
+  const groupLabel = (row) => {
+    const n = row.childCount;
+    const prefix = `${row.device.key}@`;
+    const onlyIps = [...state.devices.values()].filter((x) => x.parentKey === row.device.key).every((x) => x.key.startsWith(prefix));
+    return onlyIps ? `${n} IP` : `${n} machine${n > 1 ? 's' : ''}`;
+  };
+  const kindText = (d) => d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `Hébergée · ${d.hypervisor}` : d.kindLabel;
   function cell(c, row) {
     const d = row.device;
     switch (c.key) {
@@ -99,18 +159,37 @@ export function mountTable(root) {
         return h('td', { class: 'c-status' }, h('span', { class: 'cell-status' }, tw, statusDot(d.online)));
       }
       case 'name': return h('td', { class: 'c-name', title: d.note ? `${d.name} — ${d.note}` : d.name },
-        h('span', { class: 'cell-name' }, kindGlyph(d.kind, 20), h('span', { class: 'name' }, d.name),
-          row.childCount ? pill(`${row.childCount} ${d.hostOf ? 'VM' : 'IP'}`, 'teal') : null,
-          d.hypervisor && row.depth === 0 ? pill('VM') : null));
+        h('span', { class: 'cell-name' },
+          row.depth ? h('span', { class: `tree${row.last ? ' is-last' : ''}`, 'aria-hidden': 'true' }) : null,
+          kindGlyph(d, glyphSize()), h('span', { class: 'name-stack' }, h('span', { class: 'name' }, d.name),
+            density() === 'comfortable' && subtitle(d) ? h('span', { class: 'name-sub' }, subtitle(d)) : null),
+          row.childCount ? pill(groupLabel(row), 'teal') : null,
+          d.hypervisor && row.depth === 0 ? pill('hébergée') : null));
       case 'ip': return h('td', { class: 'col-ip tnum', title: row.childCount ? `Hôte : ${d.ip} · ${row.childCount + 1} adresses de ${row.span}` : d.ip },
         row.childCount ? row.span : (d.ip || '—'));
       case 'mac': return h('td', { class: 'col-mac mono' }, d.mac || '—', d.randomMac ? h('span', { class: 'muted' }, ' ·  privée') : null);
       case 'vendor': return h('td', { class: 'col-vendor' }, d.vendor || h('span', { class: 'muted' }, '—'));
-      case 'kind': return h('td', { class: 'col-kind' }, d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `VM ${d.hypervisor}` : d.kindLabel);
-      case 'latency': return h('td', { class: 'col-latency num' }, d.online ? (d.isSelf ? '—' : formatLatency(d.latencyMs) || h('span', { class: 'muted' }, '—')) : '');
-      case 'services': return h('td', { class: 'col-services', title: (d.services || []).map((s) => s.label).join(', ') },
-        h('span', { class: 'svc-list' }, (d.services || []).map((s) => s.label).join(', ')));
+      case 'kind': return h('td', { class: 'col-kind' }, kindText(d));
+      case 'latency': {
+        const tone = d.online && !d.isSelf ? latencyTone(d.latencyMs) : null;
+        return h('td', { class: 'col-latency num' }, d.online
+          ? (d.isSelf ? h('span', { class: 'muted' }, '—') : tone ? h('span', { class: `lat lat--${tone}` }, formatLatency(d.latencyMs)) : h('span', { class: 'muted', title: 'Répond sans ping' }, '—'))
+          : '');
+      }
+      case 'services': {
+        const svc = d.services || [];
+        return h('td', { class: 'col-services', title: svc.map((s) => s.label).join(', ') },
+          h('span', { class: 'chips-inline' }, svc.slice(0, 2).map((s) => h('span', { class: 'chip-mini' }, s.label)),
+            svc.length > 2 ? h('span', { class: 'chip-mini chip-more' }, `+${svc.length - 2}`) : null));
+      }
       case 'note': return h('td', { class: 'col-note' }, d.note || '');
+      case 'web': {
+        if (!d.webUrl) return h('td', { class: 'col-web' });
+        const site = (d.websites || []).find((w) => (w.link || w.url) === d.webUrl);
+        const text = site?.title && !/^(error|40\d|50\d)/i.test(site.title) ? site.title : d.webUrl.replace(/^https?:\/\//, '');
+        return h('td', { class: 'col-web', title: `${text} — ${d.webUrl}${d.websites?.length > 1 ? ` (+${d.websites.length - 1} autre${d.websites.length > 2 ? 's' : ''})` : ''}` },
+          h('a', { class: 'web-link', href: d.webUrl, dataset: { open: d.webUrl } }, h('span', { class: 'i', html: icon('open', 12) }), text));
+      }
       case 'lastSeen': return h('td', { class: 'col-lastSeen muted' }, d.online ? 'maintenant' : relativeDate(d.lastSeen) || '');
       default: return h('td');
     }
@@ -124,14 +203,17 @@ export function mountTable(root) {
       showOffline: state.settings?.showOffline !== false,
     });
     const cols = visibleCols();
+    table.className = `dtable dtable--${density()}`;
     fill(tbody, rowsCache.map((row) => {
       const d = row.device;
       const isNew = !seen.has(d.key);
       seen.add(d.key);
+      const selected = state.selection.keys.has(d.key);
       return h('tr', {
-        class: [d.online ? '' : 'is-offline', row.depth ? 'is-child' : '', d.key === state.selected ? 'is-selected' : '', isNew ? 'is-new' : ''].filter(Boolean).join(' '),
-        dataset: { key: d.key }, 'aria-selected': String(d.key === state.selected), 'aria-level': row.depth + 1,
-      }, cols.map((c) => cell(c, row)));
+        class: [d.online ? '' : 'is-offline', row.depth ? 'is-child' : '', row.last ? 'is-last-child' : '',
+          row.childCount && row.expanded ? 'is-group-head' : '', selected ? 'is-selected' : '', isNew ? 'is-new' : ''].filter(Boolean).join(' '),
+        dataset: { key: d.key }, 'aria-selected': String(selected), 'aria-level': row.depth + 1,
+      }, cols.map((c) => cell(c, row)), h('td', { class: 'col-filler' }));
     }));
 
     if (!state.devices.size) {
@@ -170,8 +252,12 @@ export function mountTable(root) {
     const net = state.network;
     const iface = net?.interfaces?.find((i) => i.name === net.defaultInterface);
     const s = state.scan;
+    const nsel = state.selection.keys.size;
     fill(statusbar,
       h('span', null, h('strong', { class: 'num' }, online), ` en ligne sur ${formatCount(n, 'appareil')}`),
+      nsel > 1 ? h('span', { class: 'sel-info' }, h('strong', null, `${nsel} sélectionnés`), ' · ',
+        h('button', { type: 'button', class: 'linkish', onClick: () => openGroupSheet([...state.selection.keys]) }, 'Grouper (⌘G)'), ' · ',
+        h('button', { type: 'button', class: 'linkish', onClick: () => ungroupSelection([...state.selection.keys]) }, 'Dégrouper (⇧⌘G)')) : null,
       s.running ? h('span', null, spinner('Scan en cours'), ' ', s.phase || 'Scan…') : s.lastDuration != null ? h('span', null, `Dernier scan : ${formatDuration(s.lastDuration)}`) : null,
       h('span', { class: 'spacer' }),
       iface ? h('span', { class: 'num' }, `${iface.name} · ${iface.ip}/${iface.prefix}`) : null,
@@ -193,14 +279,16 @@ export function mountTable(root) {
   }
 
   // ---------- Sélection ----------
-  function select(key, { scroll = false } = {}) {
-    state.selected = key;
+  function select(key, { scroll = false, mods = {} } = {}) {
+    state.selection = nextSelection(state.selection, key, mods, rowsCache.map((r) => r.device.key));
+    state.selected = state.selection.keys.has(key) ? key : [...state.selection.keys].pop() ?? null;
     for (const tr of tbody.rows) {
-      const sel = tr.dataset.key === key;
+      const sel = state.selection.keys.has(tr.dataset.key);
       tr.classList.toggle('is-selected', sel);
       tr.setAttribute('aria-selected', String(sel));
       if (sel && scroll) tr.scrollIntoView({ block: 'nearest' });
     }
+    renderStatus();
     emit('selection-changed');
   }
 
@@ -210,13 +298,16 @@ export function mountTable(root) {
   }
 
   tbody.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-open]');
+    if (link) { e.preventDefault(); e.stopPropagation(); api.openUrl(link.dataset.open).catch((err) => toast(String(err), 'red')); return; }
     const t = e.target.closest('[data-toggle]');
     if (t) { e.stopPropagation(); toggle(t.dataset.toggle); return; }
     const tr = e.target.closest('tr');
-    if (tr) { select(tr.dataset.key); wrap.focus({ preventScroll: true }); }
+    if (tr) { select(tr.dataset.key, { mods: { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey } }); wrap.focus({ preventScroll: true }); }
   });
   tbody.addEventListener('dblclick', (e) => {
     const tr = e.target.closest('tr');
+    if (tr && e.target.closest('.kind-glyph')) { const d = state.devices.get(tr.dataset.key); if (d) openIconPicker(d); return; }
     const row = tr && rowsCache.find((r) => r.device.key === tr.dataset.key);
     if (row?.childCount) toggle(row.device.key);
     else if (tr) { state.inspector = true; persistUi(); renderToolbar(); }
@@ -228,12 +319,19 @@ export function mountTable(root) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const next = rowsCache[Math.min(rowsCache.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (next) select(next.device.key, { scroll: true });
+      if (next) select(next.device.key, { scroll: true, mods: { shift: e.shiftKey } });
     } else if (e.key === 'ArrowRight' && row?.childCount) toggle(row.device.key, true);
     else if (e.key === 'ArrowLeft' && row) {
       if (row.childCount && row.expanded) toggle(row.device.key, false);
       else if (row.depth) select(row.device.parentKey, { scroll: true });
     } else if (e.key === 'Enter' && row?.childCount) toggle(row.device.key);
+    else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      state.selection = { keys: new Set(rowsCache.map((r) => r.device.key)), anchor: state.selected };
+      renderRows(); emit('selection-changed');
+    } else if (e.key === 'Escape' && state.selection.keys.size > 1) {
+      select(state.selected);
+    }
   });
 
   // ---------- Événements ----------
@@ -292,6 +390,8 @@ export function mountTable(root) {
   on('settings-changed', () => { renderToolbar(); renderRows(); });
   on('columns-changed', () => { renderHead(); renderRows(); });
   on('local-network', renderAlert);
+  on('expand', (key) => { if (key && !state.expanded.has(key)) { state.expanded.add(key); persistUi(); renderRows(); } });
+  on('density-changed', () => { renderRows(); });
   on('select', (key) => {
     const d = state.devices.get(key);
     if (d?.parentKey && !state.expanded.has(d.parentKey)) { state.expanded.add(d.parentKey); persistUi(); renderRows(); }

@@ -1,6 +1,7 @@
 // Petits utilitaires DOM partagés : h(), pastilles, feuilles, toasts (repris de Comète).
 
-import { icon } from './icons.js';
+import { icon, deviceIcon } from './icons.js';
+import { colorFor } from './appearance.js';
 
 /** h('div', { class: 'x', onClick }, 'texte', enfant) */
 export function h(tag, props, ...kids) {
@@ -86,7 +87,8 @@ export async function copyText(text, what = 'Copié') {
   }
 }
 
-/** Icône du type d'appareil dans un carré arrondi. */
-export function kindGlyph(kind, size = 32) {
-  return h('span', { class: `kind-glyph kind--${kind || 'unknown'}`, style: `--s:${size}px`, 'aria-hidden': 'true', html: icon(kind || 'unknown', Math.round(size * 0.5)) });
+/** Icône de l'appareil (Lucide) dans un carré arrondi, coloré selon son type. */
+export function kindGlyph(device, size = 32) {
+  const c = colorFor(device);
+  return h('span', { class: 'kind-glyph', style: `--s:${size}px;--g-light:${c.light};--g-dark:${c.dark}`, 'aria-hidden': 'true', html: deviceIcon(device, Math.round(size * 0.6)) });
 }

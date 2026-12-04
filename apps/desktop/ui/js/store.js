@@ -12,16 +12,25 @@ export const state = {
   query: '',
   filter: 'all', // 'all' | 'online' | 'offline'
   selected: null,
+  /** sélection multiple : { keys: Set, anchor } */
+  selection: { keys: new Set(), anchor: null },
+  density: saved.density || 'comfortable',
+  /** inspections à la demande : clés en cours / déjà faites pendant cette session */
+  inspecting: new Set(),
+  inspected: new Set(),
   // Préférences d'affichage, gardées dans le navigateur intégré.
   sort: saved.sort || { col: 'ip', dir: 1 },
   expanded: new Set(saved.expanded || []),
   inspector: saved.inspector ?? true,
   hiddenCols: new Set(saved.hiddenCols || []),
+  colWidths: saved.colWidths || {},
+  inspectorWidth: saved.inspectorWidth,
 };
 
 export function persistUi() {
   localStorage.setItem('constellation.ui', JSON.stringify({
     sort: state.sort, expanded: [...state.expanded], inspector: state.inspector, hiddenCols: [...state.hiddenCols],
+    colWidths: state.colWidths, inspectorWidth: state.inspectorWidth, density: state.density,
   }));
 }
 

@@ -106,3 +106,20 @@ test('matches cherche dans tous les champs, mots multiples', () => {
   assert.ok(!matches(d, 'apple'));
   assert.ok(matches(d, ''));
 });
+
+test('dans un groupe déplié, le dernier enfant est marqué (pour le trait d’arbre)', () => {
+  const rows = buildRows(lab(), { expanded: new Set(['host']) });
+  const kids = rows.filter((r) => r.depth === 1);
+  assert.deepEqual(kids.map((r) => r.last), [false, false, true]);
+  assert.equal(rows.find((r) => r.device.key === 'host').last, undefined);
+});
+
+test('recherche et tri par site web', () => {
+  const a = { key: 'a', ip: '10.0.0.1', name: 'A', online: true, webUrl: 'http://10.0.0.1', websites: [{ url: 'http://10.0.0.1', title: 'Pi-hole' }] };
+  const b = { key: 'b', ip: '10.0.0.2', name: 'B', online: true, webUrl: 'https://10.0.0.2:8006', websites: [{ url: 'https://10.0.0.2:8006', title: 'Proxmox' }] };
+  const c = { key: 'c', ip: '10.0.0.3', name: 'C', online: true };
+  assert.ok(matches(a, 'pi-hole'));
+  assert.ok(!matches(c, 'pi-hole'));
+  const keys = buildRows([c, b, a], { sort: { col: 'web', dir: 1 } }).map((r) => r.device.key);
+  assert.deepEqual(keys, ['a', 'b', 'c'], 'sans site à la fin');
+});

@@ -8,14 +8,14 @@ const SAMPLE = [
   ['8c:97:ea:11:22:33', '192.168.1.254', 'Freebox', 'router', 'Box / routeur', { isGateway: true, dnsName: 'freebox-server.home', latencyMs: 2.1, webUrl: 'http://192.168.1.254' }],
   ['aa:8a:fe:10:20:30', '192.168.1.84', 'Ce Mac', 'thisMac', 'Ce Mac', { isSelf: true, randomMac: true, vendor: null, mdnsName: 'MacBook-Air.local.', latencyMs: 0 }],
   ['3c:07:54:12:34:56', '192.168.1.21', 'Apple', 'phone', 'Téléphone', { mdnsName: 'iPhone.local.', model: 'iPhone15,2', latencyMs: 38, services: [['_companion-link._tcp', 'Appareil Apple', 49153]] }],
-  ['6c:2b:59:0a:1b:2c', '192.168.1.175', 'Dell', 'server', 'Serveur', { hostOf: 'Proxmox', dnsName: 'pve.home', latencyMs: 1.2, webUrl: 'https://192.168.1.175:8006' }],
-  ['bc:24:11:a1:b2:c3', '192.168.1.177', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'pi.hole', latencyMs: 4.6, services: [['_http._tcp', 'Page web', 80], ['_ssh._tcp', 'SSH', 22]], webUrl: 'http://192.168.1.177' }],
-  ['bc:24:11:d4:e5:f6', '192.168.1.150', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'nextcloud.home', latencyMs: 3.1 }],
-  ['bc:24:11:17:28:39', '192.168.1.161', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'cloudflared.home', latencyMs: 2.9 }],
-  ['bc:24:11:4a:5b:6c', '192.168.1.180', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'proxmox.home', latencyMs: 2.2 }],
-  ['bc:24:11:7d:8e:9f', '192.168.1.176', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', online: false, lastSeen: now() - 5400 }],
-  ['a8:29:48:0c:1d:2e', '192.168.1.181', 'TP-Link', 'virtualMachine', 'Machine virtuelle', { manualParent: '6c:2b:59:0a:1b:2c', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'homeassistant.home', latencyMs: 5.5 }],
-  ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]], webUrl: 'http://192.168.1.30:5000' }],
+  ['6c:2b:59:0a:1b:2c', '192.168.1.175', 'Dell', 'server', 'Serveur', { hostOf: 'Proxmox', dnsName: 'pve.home', latencyMs: 1.2, webUrl: 'https://pve.home:8006', websites: [{ url: 'https://192.168.1.175:8006', link: 'https://pve.home:8006', port: 8006, https: true, title: 'pve - Proxmox Virtual Environment', server: 'pve-api-daemon/3.0', status: 200 }] }],
+  ['bc:24:11:a1:b2:c3', '192.168.1.177', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'pi.hole', latencyMs: 4.6, websites: [{ url: 'http://192.168.1.177', link: 'http://pi.hole', port: 80, https: false, title: 'Pi-hole - pi.hole', server: 'lighttpd/1.4.69', status: 200 }], services: [['_http._tcp', 'Page web', 80], ['_ssh._tcp', 'SSH', 22]], webUrl: 'http://192.168.1.177' }],
+  ['bc:24:11:d4:e5:f6', '192.168.1.150', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'nextcloud.home', latencyMs: 3.1 }],
+  ['bc:24:11:17:28:39', '192.168.1.161', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'cloudflared.home', latencyMs: 2.9 }],
+  ['bc:24:11:4a:5b:6c', '192.168.1.180', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'proxmox.home', latencyMs: 2.2 }],
+  ['bc:24:11:7d:8e:9f', '192.168.1.176', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', online: false, lastSeen: now() - 5400 }],
+  ['a8:29:48:0c:1d:2e', '192.168.1.181', 'TP-Link', 'virtualMachine', 'Machine hébergée', { manualParent: '6c:2b:59:0a:1b:2c', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'homeassistant.home', latencyMs: 5.5 }],
+  ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', websites: [{ url: 'http://192.168.1.30:5000', port: 5000, https: false, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200 }, { url: 'https://192.168.1.30:5001', port: 5001, https: true, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200 }], services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]], webUrl: 'http://192.168.1.30:5000' }],
   ['ec:71:db:3f:40:51', '192.168.1.101', 'Reolink', 'camera', 'Caméra', { latencyMs: 12 }],
   ['1c:c3:ab:62:73:84', '192.168.1.69', 'Espressif', 'smartHome', 'Maison connectée', { mdnsName: 'prise-bureau.local.', latencyMs: 21, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
   ['f4:f5:d8:00:11:22', '192.168.1.45', 'Google', 'tv', 'TV / streaming', { mdnsName: 'Chromecast-Salon.local.', model: 'Chromecast Ultra', latencyMs: 9.8, services: [['_googlecast._tcp', 'Chromecast', 8009]] }],
@@ -30,7 +30,7 @@ function device([mac, ip, vendor, kind, kindLabel, extra]) {
   const d = {
     key: mac, ip, mac, vendor, kind, kindLabel, online: true, latencyMs: null, randomMac: false,
     isGateway: false, isSelf: false, dnsName: null, mdnsName: null, netbiosName: null, netbiosGroup: null,
-    model: null, customName: null, note: null, hypervisor: null, hostOf: null, parentKey: null, manualParent: null, detached: false, firstSeen: now() - 86400 * 12, lastSeen: now(), webUrl: null,
+    model: null, customName: null, note: null, websites: [], hypervisor: null, hostOf: null, parentKey: null, manualParent: null, detached: false, customIcon: null, customColor: null, firstSeen: now() - 86400 * 12, lastSeen: now(), webUrl: null,
     ...extra, services,
   };
   d.name = d.customName || d.mdnsName?.replace(/\.local\.?$/, '') || d.netbiosName || d.dnsName?.replace(/\.home$/, '') || (vendor ? `${kindLabel === 'Appareil' ? 'Appareil' : kindLabel} ${vendor}` : ip);
@@ -75,6 +75,11 @@ export async function invoke(cmd, args) {
       return { ...d };
     }
     case 'forget_device': store.delete(args.key); return null;
+    case 'inspect_device': { await new Promise((r) => setTimeout(r, 700)); return { ...store.get(args.key) }; }
+    case 'set_icon': { const d = store.get(args.key); d.customIcon = args.icon; return { ...d }; }
+    case 'set_color': { const d = store.get(args.key); d.customColor = args.color; return { ...d }; }
+    case 'group_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = args.host; d.parentKey = args.host; d.detached = false; out.push({ ...d }); } } return out; }
+    case 'ungroup_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = null; d.parentKey = null; d.detached = true; out.push({ ...d }); } } return out; }
     case 'set_parent': {
       const d = store.get(args.key);
       d.detached = args.mode === 'none';
