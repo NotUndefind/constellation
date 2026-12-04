@@ -13,6 +13,7 @@ Commandes Tauri (`invoke`) et événements (`listen`). Les champs sont en camelC
 | `known_devices` | — | `Device[]` (tous hors ligne au démarrage) |
 | `update_device` | `key, customName?, note?` | `Device` |
 | `forget_device` | `key` | — |
+| `clear_devices` | `keepCustom` (garde noms, notes, icônes, couleurs, groupes manuels) | `Device[]` restants |
 | `inspect_device` | `key` | `Device` avec `websites` et `webHost` à jour (lu à la demande, au clic) |
 | `set_icon` | `key`, `icon?` (nom d'icône Lucide, null = icône automatique) | `Device` |
 | `set_color` | `key`, `color?` (nom de la palette, null = couleur du type) | `Device` |
@@ -40,7 +41,7 @@ Commandes Tauri (`invoke`) et événements (`listen`). Les champs sont en camelC
 `hypervisor` (Proxmox, VMware… déduit du préfixe MAC, sinon null), `hostOf` (hyperviseur hébergé si la machine est un hôte, sinon null),
 `parentKey` (clé de l'hôte auquel l'appareil est rattaché), `manualParent` (rattachement choisi à la main),
 `detached` (l'utilisateur a demandé de ne jamais regrouper cet appareil), `customIcon` (nom d'icône Lucide choisi, sinon null), `customColor` (nom de couleur de la palette, sinon null),
-`websites[{ url, link, port, https, title, server, status }]` (`link` = adresse avec le nom DNS vérifié), `webHost` (nom DNS/Bonjour qui renvoie bien vers l'IP).
+`websites[{ url, link, port, https, title, server, status, role }]` (`link` = adresse avec le nom DNS vérifié ; `role` = `primary` (lien « Ouvrir », un seul par appareil), `other` (replié sous « Autres ports ») ou `hidden` (doublon ou page d'erreur)), `webHost` (nom DNS/Bonjour qui renvoie bien vers l'IP).
 
 ## Settings
 
