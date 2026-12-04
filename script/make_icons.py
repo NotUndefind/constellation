@@ -1,6 +1,6 @@
-"""Génère le logo transparent et l'icône d'app de Constellation à partir de logo.png.
+"""Génère le logo transparent et l'icône d'app de Constellation à partir du logo de l'interface.
 
-Usage : python3 script/make_icons.py logo.png apps/desktop/ui/assets/logo.png /tmp/icon-1024.png
+Usage : python3 script/make_icons.py apps/desktop/ui/assets/logo.png /tmp/logo.png /tmp/icon-1024.png
 Même gabarit que Comète (carré arrondi bleu de Prusse), avec un ciel de nuit :
 l'étoile filante au centre et une petite constellation reliée par des traits fins.
 """
