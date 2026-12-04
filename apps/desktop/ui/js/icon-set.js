@@ -38,7 +38,7 @@ export const SUGGESTED = [
   { name: 'server', label: 'Serveur' },
   { name: 'hard-drive', label: 'Disque / NAS' },
   { name: 'database', label: 'Base de données' },
-  { name: 'box', label: 'Machine virtuelle' },
+  { name: 'box', label: 'Machine hébergée' },
   { name: 'container', label: 'Conteneur' },
   { name: 'cpu', label: 'Processeur' },
   { name: 'monitor', label: 'Écran' },

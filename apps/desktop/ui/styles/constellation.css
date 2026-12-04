@@ -285,3 +285,31 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 .site-pending .spinner { width: 11px; height: 11px; }
 .site-row.muted { color: var(--ink-3); font-size: 12px; display: block; padding: 8px 12px; }
 .site-url.web-link { display: block; }
+
+/* ---------- Glisser-déposer ---------- */
+.dtable tbody tr[draggable="true"] { -webkit-user-drag: element; }
+.dtable tbody tr.is-dragging td { opacity: .45; }
+.dtable tbody tr.is-drop-target td { background: var(--accent-soft) !important; box-shadow: inset 0 1.5px 0 var(--accent-text), inset 0 -1.5px 0 var(--accent-text); }
+.dtable tbody tr.is-drop-target td:first-child { box-shadow: inset 3px 0 0 var(--accent-text), inset 0 1.5px 0 var(--accent-text), inset 0 -1.5px 0 var(--accent-text); }
+.ungroup-zone {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; margin: 6px 10px;
+  border: 1.5px dashed var(--control-border); border-radius: var(--r-md); background: var(--surface); color: var(--ink-2); font-size: var(--fs-sm);
+}
+.ungroup-zone .i svg { transform: rotate(180deg); }
+.ungroup-zone.is-over { border-color: var(--accent-text); color: var(--accent-text); background: var(--accent-softer); }
+.drag-ghost { position: fixed; top: -100px; left: -100px; padding: 5px 10px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
+.sheet-actions--stack { flex-direction: column; align-items: stretch; }
+.site-links { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.site-ip { flex: none; font-family: var(--font-ui); font-size: 11px; }
+.site-row--main { padding: 10px 10px 10px 12px; }
+.site-row--main .site-title { font-size: 13px; }
+.site-more { border-top: .5px solid var(--line); }
+.site-more summary { padding: 7px 12px; font-size: 12px; color: var(--ink-3); cursor: pointer; list-style: none; }
+.site-more summary::before { content: "▸ "; }
+.site-more[open] summary::before { content: "▾ "; }
+.site-more summary:hover { color: var(--ink); }
+
+/* Scanner et Vider : actions sur le tableau, côte à côte. */
+.scan-actions { display: flex; gap: 6px; flex: none; }
+.btn--clear { padding: 0 11px; color: var(--ink-2); }
+.btn--clear:hover:not(:disabled) { color: var(--red); background: var(--red-soft); border-color: transparent; }

@@ -50,7 +50,7 @@ export function statusDot(online, label) {
 }
 
 // ---------- Feuille modale (style sheet macOS) ----------
-export function openSheet(build, { label = 'Confirmation', wide = false } = {}) {
+export function openSheet(build, { label = 'Confirmation', wide = false, closeOnBackdrop = false } = {}) {
   return new Promise((resolve) => {
     const dlg = h('dialog', { class: `sheet${wide ? ' sheet--wide' : ''}`, 'aria-label': label });
     let done = false;
@@ -61,6 +61,8 @@ export function openSheet(build, { label = 'Confirmation', wide = false } = {}) 
       matchMedia('(prefers-reduced-motion: reduce)').matches ? end() : setTimeout(end, 160);
     };
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(null); });
+    // Un clic sur le fond (hors du contenu) a pour cible le <dialog> lui-même.
+    if (closeOnBackdrop) dlg.addEventListener('mousedown', (e) => { if (e.target === dlg) close(null); });
     dlg.append(build(close, dlg));
     document.body.append(dlg);
     dlg.showModal();

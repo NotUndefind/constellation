@@ -12,7 +12,7 @@ const LABELS = new Map(SUGGESTED.map((s) => [s.name, s.label]));
 
 export function openIconPicker(device) {
   const set = iconSet();
-  const current = set.iconFor(device);
+  let current = set.iconFor(device);
   let off = () => {};
 
   return openSheet((close) => {
@@ -20,7 +20,17 @@ export function openIconPicker(device) {
     const grid = h('div', { class: 'icon-grid', role: 'listbox', 'aria-label': 'Icônes' });
     const count = h('span', { class: 'icon-count' });
 
-    const choose = async (name) => { await setIcon(device.key, name); close(name); };
+    // Le choix s'applique tout de suite ; la fenêtre reste ouverte (Échap ou clic à côté pour fermer).
+    const choose = async (name) => {
+      await setIcon(device.key, name);
+      current = set.iconFor(live());
+      for (const b of grid.querySelectorAll('.icon-cell')) {
+        const on = b.title === current;
+        b.classList.toggle('is-current', on);
+        b.setAttribute('aria-selected', String(on));
+      }
+      autoBtn.hidden = !live().customIcon;
+    };
     const live = () => state.devices.get(device.key) || device;
 
     // Couleur : appliquée tout de suite, la feuille reste ouverte pour choisir l'icône.
@@ -54,17 +64,19 @@ export function openIconPicker(device) {
     search.addEventListener('keydown', (e) => { if (e.key === 'Enter') grid.querySelector('.icon-cell')?.click(); });
     render();
 
+    const autoBtn = button('Icône automatique', { iconName: 'reset', onClick: () => choose(null), attrs: { style: 'margin-right:auto' } });
+    autoBtn.hidden = !device.customIcon;
     const body = h('div', { class: 'sheet-body' },
       h('div', { class: 'appearance-head' }, preview, h('div', null,
         h('h2', { class: 'sheet-title' }, `Apparence de « ${device.name} »`),
-        h('p', { class: 'sheet-lead', style: 'margin:0' }, `Couleur et icône (bibliothèque Lucide, ${set.size} icônes).`))),
+        h('p', { class: 'sheet-lead', style: 'margin:0' }, `Couleur et icône (bibliothèque Lucide, ${set.size} icônes). Échap ou clic à côté pour fermer.`))),
       h('p', { class: 'field-label' }, 'Couleur'), swatches,
       h('p', { class: 'field-label', style: 'margin-top:14px' }, 'Icône'),
       h('label', { class: 'search', style: 'margin-bottom:10px' }, h('span', { class: 'i', html: icon('search') }), search, count),
       grid,
       h('div', { class: 'sheet-actions', style: 'margin-top:14px' },
-        device.customIcon && button('Icône automatique', { iconName: 'reset', onClick: () => choose(null), attrs: { style: 'margin-right:auto' } }),
+        autoBtn,
         button('Fermer', { variant: 'primary', onClick: () => close(null) })));
     return body;
-  }, { label: 'Apparence de l\'appareil', wide: true }).finally(() => off());
+  }, { label: 'Apparence de l\'appareil', wide: true, closeOnBackdrop: true }).finally(() => off());
 }

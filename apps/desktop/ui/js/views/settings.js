@@ -68,5 +68,5 @@ export function openSettings() {
           h('div', { class: 'set-control' }, button('Réinitialiser les largeurs', { size: 'sm', onClick: () => { state.colWidths = {}; persistUi(); emit('columns-changed'); } }))))),
     h('p', { class: 'set-desc', style: 'margin:4px 2px 16px' }, 'Les noms, descriptions et rattachements sont stockés dans ~/Library/Application Support/Constellation.'),
     h('div', { class: 'sheet-actions' }, button('Fermer', { variant: 'primary', onClick: () => close() }))),
-  { label: 'Réglages', wide: true });
+  { label: 'Réglages', wide: true, closeOnBackdrop: true });
 }

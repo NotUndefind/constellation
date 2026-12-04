@@ -129,18 +129,34 @@ export function mountInspector(el) {
 
     const busy = state.inspecting.has(d.key);
     const refresh = d.online ? h('button', { type: 'button', class: 'icon-btn grp-act', title: 'Relire les sites web', 'aria-label': 'Relire les sites web', disabled: busy, onClick: () => inspectDevice(d.key, { force: true }) }, svgIcon('refresh', 13)) : null;
-    const siteRows = (d.websites || []).map((w) => {
-      const link = w.link || w.url;
-      return h('div', { class: 'site-row' },
+    const open = (url) => api.openUrl(url).catch((err) => toast(String(err), 'red'));
+    const linkEl = (url, label, cls = '') => h('a', { class: `site-url web-link ${cls}`, href: url, title: `Ouvrir ${url}`, onClick: (e) => { e.preventDefault(); open(url); } }, label);
+    const ws = d.websites || [];
+    // Rôle calculé par le moteur ; anciens enregistrements sans rôle : le site de webUrl est le principal.
+    const main = ws.find((w) => w.role === 'primary') || ws.find((w) => (w.link || w.url) === d.webUrl) || ws[0];
+    const others = ws.filter((w) => w !== main && (w.role ? w.role === 'other' : true));
+    const siteRows = [];
+    if (main) {
+      const link = main.link || main.url;
+      siteRows.push(h('div', { class: 'site-row site-row--main' },
         h('span', { class: 'row-text', style: 'min-width:0' },
-          h('span', { class: 'site-title' }, w.title || 'Sans titre'),
-          h('a', { class: 'site-url web-link', href: link, title: `Ouvrir ${link}`, onClick: (e) => { e.preventDefault(); api.openUrl(link).catch((err) => toast(String(err), 'red')); } }, link),
-          w.server || w.status >= 400 ? h('span', { class: 'site-meta' }, [w.server, w.status >= 400 ? `erreur ${w.status}` : null].filter(Boolean).join(' · ')) : null),
-        h('button', { type: 'button', class: 'icon-btn', title: `Ouvrir ${link}`, 'aria-label': `Ouvrir ${link}`, onClick: () => api.openUrl(link).catch((e) => toast(String(e), 'red')) }, svgIcon('open', 14)));
-    });
+          h('span', { class: 'site-title' }, main.title || `Service web (port ${main.port})`),
+          h('span', { class: 'site-links' }, linkEl(link, link), link !== main.url ? linkEl(main.url, 'par IP', 'site-ip') : null),
+          main.server ? h('span', { class: 'site-meta' }, main.server) : null),
+        h('button', { type: 'button', class: 'btn btn--primary btn--sm', title: `Ouvrir ${link}`, onClick: () => open(link) }, svgIcon('open', 13), h('span', null, 'Ouvrir'))));
+      if (others.length) {
+        siteRows.push(h('details', { class: 'site-more' },
+          h('summary', null, `Autres ports (${others.length})`),
+          others.map((w) => h('div', { class: 'site-row' },
+            h('span', { class: 'row-text', style: 'min-width:0' },
+              h('span', { class: 'site-title' }, w.title || `Port ${w.port}`),
+              h('span', { class: 'site-links' }, linkEl(w.link || w.url, w.link || w.url))),
+            h('button', { type: 'button', class: 'icon-btn', title: `Ouvrir ${w.link || w.url}`, 'aria-label': `Ouvrir ${w.link || w.url}`, onClick: () => open(w.link || w.url) }, svgIcon('open', 14))))));
+      }
+    }
     const sites = (d.online || siteRows.length) ? h('section', { class: 'grp' },
       h('div', { class: 'grp-head grp-head--static' }, h('h2', { class: 'grp-title' }, 'Sites web'),
-        siteRows.length ? h('span', { class: 'grp-count' }, siteRows.length) : null, h('span', { style: 'margin-left:auto' }), refresh),
+        h('span', { style: 'margin-left:auto' }), refresh),
       busy ? h('div', { class: 'site-row muted' }, h('span', { class: 'site-pending' }, spinnerEl(), 'Recherche des sites web…'))
         : siteRows.length ? h('div', null, siteRows)
         : h('div', { class: 'site-row muted' }, state.inspected.has(d.key) ? 'Aucun site web sur les ports courants.' : 'Pas encore inspecté.')) : null;
