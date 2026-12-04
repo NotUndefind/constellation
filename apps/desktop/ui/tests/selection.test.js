@@ -1,0 +1,55 @@
+// Tests : sélection multiple dans le tableau et hôte proposé pour ⌘G.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { nextSelection, suggestHost } from '../js/selection.js';
+
+const order = ['a', 'b', 'c', 'd', 'e'];
+const sel = (keys, anchor = keys[0] ?? null) => ({ keys: new Set(keys), anchor });
+
+test('clic simple : sélection unique', () => {
+  const s = nextSelection(sel(['a', 'b']), 'c', {}, order);
+  assert.deepEqual([...s.keys], ['c']);
+  assert.equal(s.anchor, 'c');
+});
+
+test('⌘+clic : ajoute ou retire', () => {
+  let s = nextSelection(sel(['a']), 'c', { meta: true }, order);
+  assert.deepEqual([...s.keys].sort(), ['a', 'c']);
+  s = nextSelection(s, 'a', { meta: true }, order);
+  assert.deepEqual([...s.keys], ['c']);
+});
+
+test('⇧+clic : plage depuis l’ancre, dans les deux sens', () => {
+  assert.deepEqual([...nextSelection(sel(['b']), 'd', { shift: true }, order).keys], ['b', 'c', 'd']);
+  assert.deepEqual([...nextSelection(sel(['d']), 'b', { shift: true }, order).keys], ['b', 'c', 'd']);
+  // L'ancre reste la même pour enchaîner.
+  assert.equal(nextSelection(sel(['b']), 'd', { shift: true }, order).anchor, 'b');
+});
+
+test('⇧+clic sans ancre visible : sélection unique', () => {
+  assert.deepEqual([...nextSelection(sel([], 'zz'), 'c', { shift: true }, order).keys], ['c']);
+});
+
+const dev = (key, extra = {}) => ({ key, ip: extra.ip || '10.0.0.' + key.length, ...extra });
+
+test('hôte proposé : hôte d’hyperviseur d’abord', () => {
+  const devices = [dev('vm', { ip: '10.0.0.2', hypervisor: 'Proxmox' }), dev('pve', { ip: '10.0.0.9', hostOf: 'Proxmox' })];
+  assert.equal(suggestHost(['vm', 'pve'], devices), 'pve');
+});
+
+test('hôte proposé : puis une machine qui a déjà des enfants', () => {
+  const devices = [dev('a', { ip: '10.0.0.2' }), dev('b', { ip: '10.0.0.3' }), dev('x', { ip: '10.0.0.4', parentKey: 'b' })];
+  assert.equal(suggestHost(['a', 'b'], devices), 'b');
+});
+
+test('hôte proposé : puis une machine physique, puis la plus petite IP', () => {
+  const devices = [dev('c1', { ip: '10.0.0.2', hypervisor: 'Docker' }), dev('nas', { ip: '10.0.0.30' }), dev('c2', { ip: '10.0.0.3', hypervisor: 'Docker' })];
+  assert.equal(suggestHost(['c1', 'nas', 'c2'], devices), 'nas');
+  assert.equal(suggestHost(['b', 'a'], [dev('a', { ip: '10.0.0.20' }), dev('b', { ip: '10.0.0.9' })]), 'b');
+});
+
+test('hôte proposé : un enfant sélectionné pointe vers son hôte actuel', () => {
+  const devices = [dev('h', { ip: '10.0.0.1' }), dev('k', { ip: '10.0.0.5', parentKey: 'h' }), dev('z', { ip: '10.0.0.6' })];
+  assert.equal(suggestHost(['k', 'z'], devices), 'h');
+  assert.equal(suggestHost([], devices), null);
+});
