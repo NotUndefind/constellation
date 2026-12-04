@@ -29,6 +29,7 @@ export const api = {
   knownDevices: () => invoke('known_devices'),
   updateDevice: (key, customName, note) => invoke('update_device', { key, customName, note }),
   forgetDevice: (key) => invoke('forget_device', { key }),
+  clearDevices: (keepCustom) => invoke('clear_devices', { keepCustom }),
   inspectDevice: (key) => invoke('inspect_device', { key }),
   setIcon: (key, icon) => invoke('set_icon', { key, icon: icon || null }),
   setColor: (key, color) => invoke('set_color', { key, color: color || null }),

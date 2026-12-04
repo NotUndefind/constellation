@@ -168,6 +168,15 @@ pub fn set_color(state: State<AppState>, key: String, color: Option<String>) -> 
     Ok(d)
 }
 
+/// Vide le tableau. `keep_custom` : garde les appareils personnalisés. Renvoie ce qui reste.
+#[tauri::command]
+pub fn clear_devices(state: State<AppState>, keep_custom: bool) -> Res<Vec<Device>> {
+    let mut s = state.store.lock().unwrap();
+    s.clear(keep_custom);
+    s.save().map_err(|e| e.to_string())?;
+    Ok(s.all())
+}
+
 /// Range plusieurs appareils sous un hôte (⌘G).
 #[tauri::command]
 pub fn group_devices(app: AppHandle, state: State<AppState>, host: String, keys: Vec<String>) -> Res<Vec<Device>> {

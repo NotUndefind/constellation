@@ -211,6 +211,24 @@ impl DeviceStore {
         self.regroup()
     }
 
+    /// Vide la liste. Avec `keep_custom`, garde les appareils personnalisés (nom, description, icône,
+    /// couleur, rattachement manuel) et les hôtes de groupes manuels. Renvoie le nombre d'appareils retirés.
+    pub fn clear(&mut self, keep_custom: bool) -> usize {
+        let before = self.devices.len();
+        if keep_custom {
+            let hosts: std::collections::HashSet<String> = self.devices.values().filter_map(|d| d.manual_parent.clone()).collect();
+            self.devices.retain(|k, d| {
+                d.custom_name.is_some() || d.note.is_some() || d.custom_icon.is_some() || d.custom_color.is_some()
+                    || d.manual_parent.is_some() || d.detached || hosts.contains(k)
+            });
+        } else {
+            self.devices.clear();
+        }
+        self.mark_all_offline();
+        self.regroup();
+        before - self.devices.len()
+    }
+
     pub fn forget(&mut self, key: &str) -> bool {
         self.devices.remove(key).is_some()
     }
@@ -417,7 +435,7 @@ mod tests {
     fn websites_survive_a_scan_that_missed_them() {
         let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
         let mut d = seen("k", true);
-        d.websites = vec![crate::web::WebSite { url: "http://192.168.1.9".into(), port: 80, https: false, title: Some("Box".into()), server: None, status: 200, link: String::new() }];
+        d.websites = vec![crate::web::WebSite { url: "http://192.168.1.9".into(), port: 80, https: false, title: Some("Box".into()), server: None, status: 200, link: String::new(), role: String::new() }];
         s.merge(d, 1);
         let again = s.merge(seen("k", true), 2);
         assert_eq!(again.websites.len(), 1);
@@ -428,13 +446,33 @@ mod tests {
     fn set_websites_after_inspection() {
         let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
         s.merge(seen("k", true), 1);
-        let site = crate::web::WebSite { url: "http://192.168.1.9:3000".into(), port: 3000, https: false, title: Some("Dokploy".into()), server: None, status: 200, link: String::new() };
+        let site = crate::web::WebSite { url: "http://192.168.1.9:3000".into(), port: 3000, https: false, title: Some("Dokploy".into()), server: None, status: 200, link: String::new(), role: String::new() };
         let d = s.set_websites("k", vec![site]).unwrap();
         assert_eq!(d.web_url.as_deref(), Some("http://192.168.1.9:3000"));
         assert_eq!(d.name, "Dokploy");
         // Une inspection qui ne trouve plus rien vide la liste (c'est l'état réel).
         assert!(s.set_websites("k", vec![]).unwrap().websites.is_empty());
         assert!(s.set_websites("absent", vec![]).is_none());
+    }
+
+    #[test]
+    fn clear_keeps_customised_devices_on_request() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        for k in ["plain", "named", "noted", "icon", "color", "grouped", "host"] {
+            s.merge(seen(k, true), 1);
+        }
+        s.set_user_fields("named", Some("NAS".into()), None);
+        s.set_user_fields("noted", None, Some("à garder".into()));
+        s.set_icon("icon", Some("tv".into()));
+        s.set_color("color", Some("pink".into()));
+        s.group_under("host", &["grouped".into()]);
+        let removed = s.clear(true);
+        assert_eq!(removed, 1, "seul l'appareil sans personnalisation part");
+        assert!(!s.devices.contains_key("plain"));
+        assert!(s.devices.contains_key("host"), "l'hôte d'un groupe manuel est gardé");
+        assert!(s.devices.values().all(|d| !d.online), "tout repart hors ligne jusqu'au prochain scan");
+        assert_eq!(s.clear(false), 6);
+        assert!(s.devices.is_empty());
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub fn run() {
             commands::known_devices,
             commands::update_device,
             commands::forget_device,
+            commands::clear_devices,
             commands::set_parent,
             commands::set_icon,
             commands::inspect_device,

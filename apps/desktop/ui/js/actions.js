@@ -105,6 +105,23 @@ export async function setParent(key, mode, host = null) {
   }
 }
 
+/** Vide le tableau ; keepCustom garde les appareils personnalisés. */
+export async function clearDevices(keepCustom) {
+  try {
+    const left = await api.clearDevices(keepCustom);
+    const removed = state.devices.size - left.length;
+    state.devices = new Map(left.map((d) => [d.key, d]));
+    state.selection = { keys: new Set(), anchor: null };
+    state.selected = null;
+    state.inspected.clear();
+    emit('devices-changed', null);
+    emit('selection-changed');
+    toast(`${removed} appareil${removed > 1 ? 's' : ''} retiré${removed > 1 ? 's' : ''} du tableau`, 'green');
+  } catch (err) {
+    toast(`Impossible de vider le tableau : ${err}`, 'red');
+  }
+}
+
 export async function forgetDevice(key) {
   await api.forgetDevice(key);
   state.devices.delete(key);
