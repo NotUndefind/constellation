@@ -204,7 +204,7 @@ mod tests {
         assert_eq!(with(|d| d.vendor = Some("Freebox".into())), DeviceKind::Router);
         assert_eq!(with(|_| {}), DeviceKind::Unknown);
         assert_eq!(with(|d| d.vendor = Some("Panasonic".into())), DeviceKind::Unknown, "pas de faux NAS");
-        let site = |t: &str| crate::web::WebSite { url: "http://x".into(), port: 80, https: false, title: Some(t.into()), server: None, status: 200, link: String::new() };
+        let site = |t: &str| crate::web::WebSite { url: "http://x".into(), port: 80, https: false, title: Some(t.into()), server: None, status: 200, link: String::new(), role: String::new() };
         assert_eq!(with(|d| d.websites.push(site("Synology DiskStation"))), DeviceKind::Nas);
         assert_eq!(with(|d| d.websites.push(site("Home Assistant"))), DeviceKind::SmartHome);
         assert_eq!(with(|d| d.websites.push(site("Proxmox Virtual Environment"))), DeviceKind::Server);
