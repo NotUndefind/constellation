@@ -2,17 +2,17 @@
 
 import { api } from '../api.js';
 import { state, on, emit, currentRange, onlineCount, persistUi } from '../store.js';
-import { h, fill, svgIcon, button, spinner, statusDot, kindGlyph, pill, toast } from '../ui.js';
+import { h, fill, svgIcon, button, spinner, statusDot, kindGlyph, pill, toast, openSheet } from '../ui.js';
 import { icon } from '../icons.js';
 import { formatCount, formatLatency, relativeDate, formatDuration } from '../format.js';
 import { buildRows } from '../table-model.js';
-import { startScan, stopScan, saveSettings } from '../actions.js';
+import { startScan, stopScan, saveSettings, clearDevices, groupDevices, ungroupDevices } from '../actions.js';
 import { mountInspector } from './inspector.js';
 import { COLUMNS, columnWidth, resizeColumn, resetColumn, clampInspector, INSPECTOR } from '../columns.js';
 import { openIconPicker } from './icon-picker.js';
 import { openSettings } from './settings.js';
 import { latencyTone } from '../appearance.js';
-import { nextSelection } from '../selection.js';
+import { nextSelection, dragKeys, planDrop } from '../selection.js';
 import { openGroupSheet, ungroupSelection } from './group-sheet.js';
 
 export { COLUMNS };
@@ -32,13 +32,14 @@ export function mountTable(root) {
     b.addEventListener('click', () => { state.filter = value; for (const x of seg.children) x.setAttribute('aria-checked', String(x === b)); renderRows(); });
     seg.append(b);
   }
+  const clearBtn = h('button', { type: 'button', class: 'btn btn--secondary btn--clear', title: 'Vider le tableau' }, svgIcon('trash'), h('span', null, 'Vider'));
   const inspBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Afficher le détail (⌘D)', 'aria-label': 'Afficher le détail', html: icon('sidebar') });
   const settingsBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Réglages (⌘,)', 'aria-label': 'Réglages', html: icon('settings') });
   const topbar = h('header', { class: 'topbar', 'data-tauri-drag-region': true },
     h('div', { class: 'topbar-brand', 'data-tauri-drag-region': true }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), h('span', { class: 'brand-name' }, 'Constellation')),
     field,
     h('label', { class: 'live-toggle', title: 'Rescanne automatiquement' }, liveSwitch, 'En continu'),
-    scanBtn,
+    h('div', { class: 'scan-actions' }, scanBtn, clearBtn),
     h('div', { class: 'topbar-spacer', 'data-tauri-drag-region': true }),
     h('label', { class: 'search' }, svgIcon('search'), search),
     seg, h('span', { class: 'topbar-sep' }), inspBtn, settingsBtn);
@@ -52,7 +53,8 @@ export function mountTable(root) {
   const tbody = h('tbody');
   const table = h('table', { class: 'dtable', role: 'grid', 'aria-label': 'Appareils du réseau' }, thead, tbody);
   const empty = h('div');
-  const wrap = h('div', { class: 'table-wrap', tabIndex: -1 }, table, empty);
+  const ungroupZone = h('div', { class: 'ungroup-zone', hidden: true }, h('span', { class: 'i', html: icon('chevron', 14) }), 'Déposer ici pour sortir du groupe');
+  const wrap = h('div', { class: 'table-wrap', tabIndex: -1 }, ungroupZone, table, empty);
   const inspectorEl = h('aside', { class: 'inspector', 'aria-label': 'Détail de l\'appareil' });
   const inspGrip = h('div', { class: 'insp-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Largeur du détail', title: 'Glisser pour redimensionner · double-clic pour réinitialiser' });
   const workspace = h('div', { class: 'workspace' }, wrap, inspGrip, inspectorEl);
@@ -212,7 +214,7 @@ export function mountTable(root) {
       return h('tr', {
         class: [d.online ? '' : 'is-offline', row.depth ? 'is-child' : '', row.last ? 'is-last-child' : '',
           row.childCount && row.expanded ? 'is-group-head' : '', selected ? 'is-selected' : '', isNew ? 'is-new' : ''].filter(Boolean).join(' '),
-        dataset: { key: d.key }, 'aria-selected': String(selected), 'aria-level': row.depth + 1,
+        dataset: { key: d.key }, 'aria-selected': String(selected), 'aria-level': row.depth + 1, draggable: 'true',
       }, cols.map((c) => cell(c, row)), h('td', { class: 'col-filler' }));
     }));
 
@@ -332,6 +334,77 @@ export function mountTable(root) {
     } else if (e.key === 'Escape' && state.selection.keys.size > 1) {
       select(state.selected);
     }
+  });
+
+  // ---------- Glisser-déposer pour grouper ----------
+  let dragging = [];
+  const devicesList = () => [...state.devices.values()];
+  const clearDropMarks = () => tbody.querySelectorAll('.is-drop-target').forEach((tr) => tr.classList.remove('is-drop-target'));
+  tbody.addEventListener('dragstart', (e) => {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    dragging = dragKeys(tr.dataset.key, state.selection.keys);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragging.join(','));
+    const n = dragging.length;
+    const ghost = h('div', { class: 'drag-ghost' }, n > 1 ? `${n} appareils` : state.devices.get(dragging[0])?.name || '');
+    document.body.append(ghost);
+    e.dataTransfer.setDragImage(ghost, 12, 12);
+    setTimeout(() => ghost.remove(), 0);
+    for (const k of dragging) tbody.querySelector(`tr[data-key="${CSS.escape(k)}"]`)?.classList.add('is-dragging');
+    ungroupZone.hidden = !planDrop(dragging, null, devicesList());
+  });
+  tbody.addEventListener('dragover', (e) => {
+    const tr = e.target.closest('tr');
+    if (!tr || !dragging.length) return;
+    const plan = planDrop(dragging, tr.dataset.key, devicesList());
+    clearDropMarks();
+    if (!plan) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    tbody.querySelector(`tr[data-key="${CSS.escape(plan.host)}"]`)?.classList.add('is-drop-target');
+  });
+  tbody.addEventListener('drop', async (e) => {
+    const tr = e.target.closest('tr');
+    const plan = tr && planDrop(dragging, tr.dataset.key, devicesList());
+    endDrag();
+    if (plan?.action !== 'group') return;
+    e.preventDefault();
+    if (await groupDevices(plan.host, plan.keys)) {
+      emit('expand', plan.host);
+      toast(`${plan.keys.length} appareil${plan.keys.length > 1 ? 's' : ''} rangé${plan.keys.length > 1 ? 's' : ''} sous ${state.devices.get(plan.host)?.name}`, 'green');
+    }
+  });
+  ungroupZone.addEventListener('dragover', (e) => { if (planDrop(dragging, null, devicesList())) { e.preventDefault(); ungroupZone.classList.add('is-over'); } });
+  ungroupZone.addEventListener('dragleave', () => ungroupZone.classList.remove('is-over'));
+  ungroupZone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const plan = planDrop(dragging, null, devicesList());
+    endDrag();
+    if (plan) {
+      const n = await ungroupDevices(plan.keys);
+      if (n) toast(`${n} appareil${n > 1 ? 's' : ''} sorti${n > 1 ? 's' : ''} de son groupe`, 'green');
+    }
+  });
+  function endDrag() {
+    dragging = [];
+    clearDropMarks();
+    tbody.querySelectorAll('.is-dragging').forEach((tr) => tr.classList.remove('is-dragging'));
+    ungroupZone.hidden = true;
+    ungroupZone.classList.remove('is-over');
+  }
+  tbody.addEventListener('dragend', endDrag);
+
+  // ---------- Vider le tableau ----------
+  clearBtn.addEventListener('click', () => {
+    const custom = [...state.devices.values()].filter((d) => d.customName || d.note || d.customIcon || d.customColor || d.manualParent || d.detached).length;
+    openSheet((close) => h('div', { class: 'sheet-body' },
+      h('h2', { class: 'sheet-title' }, 'Vider le tableau ?'),
+      h('p', { class: 'sheet-lead' }, `${formatCount(state.devices.size, 'appareil')} dans la liste. Les appareils encore présents réapparaîtront au prochain scan.`),
+      h('div', { class: 'sheet-actions sheet-actions--stack' },
+        button(custom ? `Vider, mais garder les ${custom} personnalisés` : 'Vider', { variant: 'primary', attrs: { autofocus: true, title: 'Garde les appareils renommés, décrits, avec icône, couleur ou groupe choisis' }, onClick: () => { close(); clearDevices(true); } }),
+        custom ? button('Tout effacer (noms, icônes, groupes compris)', { variant: 'danger', onClick: () => { close(); clearDevices(false); } }) : null,
+        button('Annuler', { onClick: () => close() }))), { label: 'Vider le tableau', closeOnBackdrop: true });
   });
 
   // ---------- Événements ----------

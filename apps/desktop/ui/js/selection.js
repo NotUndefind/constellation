@@ -35,3 +35,30 @@ export function suggestHost(keys, devices) {
   candidates.sort((a, b) => score(a) - score(b) || ipToInt(a.ip) - ipToInt(b.ip));
   return candidates[0]?.key ?? null;
 }
+
+/** Lignes déplacées par un glisser : toute la sélection si la ligne tirée en fait partie, sinon elle seule. */
+export function dragKeys(key, selected) {
+  return selected?.has(key) ? [...selected] : [key];
+}
+
+/**
+ * Que faire d'un dépôt ?
+ * - sur une ligne : grouper sous elle (ou sous son hôte si c'est une machine hébergée) ;
+ * - targetKey = null (zone « sortir du groupe ») : dégrouper ceux qui sont rangés.
+ * Renvoie { action: 'group', host, keys } | { action: 'ungroup', keys } | null.
+ */
+export function planDrop(keys, targetKey, devices) {
+  if (!keys.length) return null;
+  const byKey = new Map(devices.map((d) => [d.key, d]));
+  if (targetKey == null) {
+    const grouped = keys.filter((k) => byKey.get(k)?.parentKey);
+    return grouped.length ? { action: 'ungroup', keys: grouped } : null;
+  }
+  const target = byKey.get(targetKey);
+  if (!target) return null;
+  const host = target.parentKey && byKey.has(target.parentKey) ? target.parentKey : target.key;
+  // Un hôte tiré sur une de ses propres machines : pas de sens.
+  if (host !== targetKey && keys.includes(host)) return null;
+  const members = keys.filter((k) => k !== host && byKey.has(k) && byKey.get(k).parentKey !== host);
+  return members.length ? { action: 'group', host, keys: members } : null;
+}

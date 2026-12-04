@@ -53,3 +53,43 @@ test('hôte proposé : un enfant sélectionné pointe vers son hôte actuel', ()
   assert.equal(suggestHost(['k', 'z'], devices), 'h');
   assert.equal(suggestHost([], devices), null);
 });
+
+import { planDrop, dragKeys } from '../js/selection.js';
+
+const net = () => [
+  { key: 'host', ip: '10.0.0.1' },
+  { key: 'vm', ip: '10.0.0.2', parentKey: 'host' },
+  { key: 'a', ip: '10.0.0.3' },
+  { key: 'b', ip: '10.0.0.4' },
+];
+
+test('glisser : la ligne tirée, ou toute la sélection si elle en fait partie', () => {
+  assert.deepEqual(dragKeys('a', new Set(['a', 'b'])), ['a', 'b']);
+  assert.deepEqual(dragKeys('a', new Set(['b'])), ['a']);
+  assert.deepEqual(dragKeys('a', new Set()), ['a']);
+});
+
+test('déposer sur une machine : grouper dessous', () => {
+  assert.deepEqual(planDrop(['a', 'b'], 'host', net()), { action: 'group', host: 'host', keys: ['a', 'b'] });
+});
+
+test('déposer sur une machine hébergée : grouper sous son hôte', () => {
+  assert.deepEqual(planDrop(['a'], 'vm', net()), { action: 'group', host: 'host', keys: ['a'] });
+});
+
+test('déposer sur soi-même ou dans son propre groupe : rien', () => {
+  assert.equal(planDrop(['a'], 'a', net()), null);
+  assert.equal(planDrop(['vm'], 'host', net()), null, 'déjà rangé dessous');
+  assert.equal(planDrop(['host', 'a'], 'vm', net()), null, 'un hôte ne peut pas aller sous sa propre machine');
+  assert.equal(planDrop([], 'host', net()), null);
+  assert.equal(planDrop(['a'], 'inconnu', net()), null);
+});
+
+test('la cible fait partie du lot : elle devient l’hôte des autres', () => {
+  assert.deepEqual(planDrop(['a', 'b'], 'b', net()), { action: 'group', host: 'b', keys: ['a'] });
+});
+
+test('zone « sortir du groupe » : seulement ceux qui sont rangés', () => {
+  assert.deepEqual(planDrop(['vm', 'a'], null, net()), { action: 'ungroup', keys: ['vm'] });
+  assert.equal(planDrop(['a'], null, net()), null);
+});

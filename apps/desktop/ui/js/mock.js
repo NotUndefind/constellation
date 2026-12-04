@@ -15,7 +15,7 @@ const SAMPLE = [
   ['bc:24:11:4a:5b:6c', '192.168.1.180', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'proxmox.home', latencyMs: 2.2 }],
   ['bc:24:11:7d:8e:9f', '192.168.1.176', 'Proxmox', 'virtualMachine', 'Machine hébergée', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', online: false, lastSeen: now() - 5400 }],
   ['a8:29:48:0c:1d:2e', '192.168.1.181', 'TP-Link', 'virtualMachine', 'Machine hébergée', { manualParent: '6c:2b:59:0a:1b:2c', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'homeassistant.home', latencyMs: 5.5 }],
-  ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', websites: [{ url: 'http://192.168.1.30:5000', port: 5000, https: false, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200 }, { url: 'https://192.168.1.30:5001', port: 5001, https: true, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200 }], services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]], webUrl: 'http://192.168.1.30:5000' }],
+  ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', webUrl: 'https://192.168.1.30:5001', websites: [{ url: 'http://192.168.1.30:5000', port: 5000, https: false, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200, role: 'hidden' }, { url: 'https://192.168.1.30:5001', port: 5001, https: true, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200, role: 'primary' }, { url: 'http://192.168.1.30:8096', port: 8096, https: false, title: 'Jellyfin', server: 'Kestrel', status: 200, role: 'other' }], services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]] }],
   ['ec:71:db:3f:40:51', '192.168.1.101', 'Reolink', 'camera', 'Caméra', { latencyMs: 12 }],
   ['1c:c3:ab:62:73:84', '192.168.1.69', 'Espressif', 'smartHome', 'Maison connectée', { mdnsName: 'prise-bureau.local.', latencyMs: 21, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
   ['f4:f5:d8:00:11:22', '192.168.1.45', 'Google', 'tv', 'TV / streaming', { mdnsName: 'Chromecast-Salon.local.', model: 'Chromecast Ultra', latencyMs: 9.8, services: [['_googlecast._tcp', 'Chromecast', 8009]] }],
@@ -75,6 +75,10 @@ export async function invoke(cmd, args) {
       return { ...d };
     }
     case 'forget_device': store.delete(args.key); return null;
+    case 'clear_devices': {
+      for (const [k, d] of store) if (!args.keepCustom || !(d.customName || d.note || d.customIcon || d.customColor || d.manualParent)) store.delete(k);
+      return [...store.values()].map((d) => ({ ...d, online: false }));
+    }
     case 'inspect_device': { await new Promise((r) => setTimeout(r, 700)); return { ...store.get(args.key) }; }
     case 'set_icon': { const d = store.get(args.key); d.customIcon = args.icon; return { ...d }; }
     case 'set_color': { const d = store.get(args.key); d.customColor = args.color; return { ...d }; }
