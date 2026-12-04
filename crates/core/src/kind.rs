@@ -62,6 +62,7 @@ fn text(d: &Device) -> String {
     [&d.model, &d.mdns_name, &d.netbios_name, &d.dns_name, &d.vendor]
         .iter()
         .filter_map(|o| o.as_deref())
+        .chain(d.websites.iter().filter_map(|w| w.title.as_deref()))
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
@@ -75,7 +76,7 @@ pub fn infer(d: &Device) -> DeviceKind {
     if d.is_gateway {
         return Router;
     }
-    if d.host_of.is_some() {
+    if d.host_of.is_some() || d.websites.iter().any(|w| w.title.as_deref().is_some_and(|t| t.to_lowercase().contains("proxmox virtual environment"))) {
         return Server;
     }
     let k = infer_physical(d);
@@ -123,7 +124,7 @@ fn infer_physical(d: &Device) -> DeviceKind {
         return Console;
     }
     if has(d, &["_hap._tcp", "_hap._udp", "_homekit._tcp", "_matter", "_esphomelib._tcp", "_home-assistant._tcp", "_philipshue._tcp", "_hue._tcp", "_mqtt._tcp"])
-        || any(&["espressif", "tuya", "shelly", "philips lighting", "signify", "nest", "ecobee", "xiaomi", "aqara", "ring", "tp-link smart", "meross", "somfy", "netatmo"])
+        || any(&["home assistant", "espressif", "tuya", "shelly", "philips lighting", "signify", "nest", "ecobee", "xiaomi", "aqara", "ring", "tp-link smart", "meross", "somfy", "netatmo"])
     {
         return SmartHome;
     }
@@ -170,6 +171,8 @@ mod tests {
     #[test]
     fn virtual_machines_and_hosts() {
         assert_eq!(with(|d| d.hypervisor = Some("Proxmox".into())), DeviceKind::VirtualMachine);
+        // VM, LXC ou conteneur : on ne peut pas savoir, donc un terme neutre.
+        assert_eq!(DeviceKind::VirtualMachine.label(), "Machine hébergée");
         assert_eq!(with(|d| { d.host_of = Some("Proxmox".into()); d.vendor = Some("Dell".into()); }), DeviceKind::Server);
         // Une VM qui fait imprimante reste reconnue comme imprimante.
         assert_eq!(with(|d| { d.hypervisor = Some("Proxmox".into()); d.services.push(svc("_ipp._tcp")); }), DeviceKind::Printer);
@@ -201,6 +204,10 @@ mod tests {
         assert_eq!(with(|d| d.vendor = Some("Freebox".into())), DeviceKind::Router);
         assert_eq!(with(|_| {}), DeviceKind::Unknown);
         assert_eq!(with(|d| d.vendor = Some("Panasonic".into())), DeviceKind::Unknown, "pas de faux NAS");
+        let site = |t: &str| crate::web::WebSite { url: "http://x".into(), port: 80, https: false, title: Some(t.into()), server: None, status: 200, link: String::new() };
+        assert_eq!(with(|d| d.websites.push(site("Synology DiskStation"))), DeviceKind::Nas);
+        assert_eq!(with(|d| d.websites.push(site("Home Assistant"))), DeviceKind::SmartHome);
+        assert_eq!(with(|d| d.websites.push(site("Proxmox Virtual Environment"))), DeviceKind::Server);
         assert_eq!(with(|d| d.mdns_name = Some("Xbox-Salon".into())), DeviceKind::Console);
         assert_eq!(with(|d| d.dns_name = Some("DESKTOP-4F2K".into())), DeviceKind::Computer);
     }

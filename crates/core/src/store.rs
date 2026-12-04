@@ -76,12 +76,17 @@ impl DeviceStore {
         if let Some(old) = self.devices.get(&seen.key) {
             seen.custom_name = old.custom_name.clone();
             seen.note = old.note.clone();
+            seen.custom_icon = old.custom_icon.clone();
+            seen.custom_color = old.custom_color.clone();
             seen.first_seen = if old.first_seen > 0 { old.first_seen } else { now };
             macro_rules! keep { ($($f:ident),*) => { $( if seen.$f.is_none() { seen.$f = old.$f.clone(); } )* } }
-            keep!(vendor, dns_name, mdns_name, mdns_instance, netbios_name, netbios_group, model, host_of, hypervisor, manual_parent, parent_key);
+            keep!(vendor, dns_name, mdns_name, mdns_instance, netbios_name, netbios_group, model, host_of, hypervisor, manual_parent, parent_key, web_host);
             seen.detached = old.detached;
             if seen.services.is_empty() {
                 seen.services = old.services.clone();
+            }
+            if seen.websites.is_empty() {
+                seen.websites = old.websites.clone();
             }
         } else {
             seen.first_seen = now;
@@ -101,6 +106,48 @@ impl DeviceStore {
         let d = self.devices.get_mut(key)?;
         d.custom_name = clean(custom_name);
         d.note = clean(note);
+        d.finalize();
+        Some(d.clone())
+    }
+
+    /// Icône personnalisée (nom Lucide) ; None = icône automatique selon le type.
+    /// Renvoie None si l'appareil est inconnu, Some(Err) si le nom est invalide.
+    pub fn set_icon(&mut self, key: &str, icon: Option<String>) -> Option<Result<Device, String>> {
+        let d = self.devices.get_mut(key)?;
+        if let Some(name) = icon.as_deref() {
+            let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !ok {
+                return Some(Err(format!("nom d'icône invalide : {name}")));
+            }
+        }
+        d.custom_icon = icon;
+        Some(Ok(d.clone()))
+    }
+
+    /// Couleur personnalisée (nom de la palette) ; None = couleur du type.
+    pub fn set_color(&mut self, key: &str, color: Option<String>) -> Option<Result<Device, String>> {
+        let d = self.devices.get_mut(key)?;
+        if let Some(c) = color.as_deref() {
+            if c.is_empty() || c.len() > 24 || !c.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-') {
+                return Some(Err(format!("couleur invalide : {c}")));
+            }
+        }
+        d.custom_color = color;
+        Some(Ok(d.clone()))
+    }
+
+    /// Résultat d'une inspection à la demande (clic sur l'appareil) : remplace les sites web connus.
+    pub fn set_websites(&mut self, key: &str, sites: Vec<crate::web::WebSite>) -> Option<Device> {
+        self.set_web(key, sites, None)
+    }
+
+    /// Sites web + nom vérifié à utiliser dans leurs liens.
+    pub fn set_web(&mut self, key: &str, sites: Vec<crate::web::WebSite>, host: Option<String>) -> Option<Device> {
+        let d = self.devices.get_mut(key)?;
+        d.websites = sites;
+        if host.is_some() {
+            d.web_host = host;
+        }
         d.finalize();
         Some(d.clone())
     }
@@ -132,6 +179,36 @@ impl DeviceStore {
             changed.push(self.devices[key].clone());
         }
         Some(changed)
+    }
+
+    /// Range plusieurs appareils sous `host` (choix manuel). L'hôte redevient une racine.
+    /// Renvoie None si l'hôte est inconnu.
+    pub fn group_under(&mut self, host: &str, keys: &[String]) -> Option<Vec<Device>> {
+        let h = self.devices.get_mut(host)?;
+        h.manual_parent = None;
+        h.detached = false;
+        for k in keys.iter().filter(|k| k.as_str() != host) {
+            if let Some(d) = self.devices.get_mut(k) {
+                d.manual_parent = Some(host.to_string());
+                d.detached = false;
+            }
+        }
+        let mut changed = self.regroup();
+        if !changed.iter().any(|d| d.key == host) {
+            changed.push(self.devices[host].clone());
+        }
+        Some(changed)
+    }
+
+    /// Sort ces appareils de leur groupe et empêche le regroupement automatique.
+    pub fn ungroup(&mut self, keys: &[String]) -> Vec<Device> {
+        for k in keys {
+            if let Some(d) = self.devices.get_mut(k) {
+                d.manual_parent = None;
+                d.detached = true;
+            }
+        }
+        self.regroup()
     }
 
     pub fn forget(&mut self, key: &str) -> bool {
@@ -288,6 +365,93 @@ mod tests {
         assert!(!s.devices["b"].detached);
         assert_eq!(s.devices["b"].manual_parent, None);
         assert!(s.set_parent("absent", ParentChoice::Auto).is_none());
+    }
+
+    #[test]
+    fn group_several_devices_under_a_host() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        for k in ["nas", "c1", "c2", "c3"] {
+            s.merge(seen(k, true), 1);
+        }
+        // c3 était déjà rattaché ailleurs à la main ; le NAS lui-même avait un rattachement manuel.
+        s.set_parent("c3", ParentChoice::Host("c1".into()));
+        s.set_parent("nas", ParentChoice::Host("c2".into()));
+        let changed = s.group_under("nas", &["c1".into(), "c2".into(), "c3".into(), "nas".into()]).unwrap();
+        for k in ["c1", "c2", "c3"] {
+            assert_eq!(s.devices[k].parent_key.as_deref(), Some("nas"), "{k}");
+        }
+        assert_eq!(s.devices["nas"].parent_key, None, "l'hôte redevient racine");
+        assert_eq!(s.devices["nas"].manual_parent, None);
+        assert!(changed.iter().any(|d| d.key == "nas"));
+        assert!(s.group_under("absent", &["c1".into()]).is_none());
+    }
+
+    #[test]
+    fn ungroup_detaches_devices() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        for k in ["h", "a", "b"] {
+            s.merge(seen(k, true), 1);
+        }
+        s.group_under("h", &["a".into(), "b".into()]).unwrap();
+        let changed = s.ungroup(&["a".into(), "absent".into()]);
+        assert_eq!(s.devices["a"].parent_key, None);
+        assert!(s.devices["a"].detached);
+        assert_eq!(s.devices["b"].parent_key.as_deref(), Some("h"));
+        assert_eq!(changed.len(), 1);
+    }
+
+    #[test]
+    fn custom_color_is_kept_and_validated() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        s.merge(seen("k", true), 1);
+        assert_eq!(s.set_color("k", Some("indigo".into())).unwrap().unwrap().custom_color.as_deref(), Some("indigo"));
+        assert_eq!(s.merge(seen("k", true), 2).custom_color.as_deref(), Some("indigo"), "garde la couleur au scan suivant");
+        for bad in ["Indigo", "red;x", "", "url(x)", &"a".repeat(25)] {
+            assert!(s.set_color("k", Some(bad.to_string())).unwrap().is_err(), "{bad} devrait être refusé");
+        }
+        assert_eq!(s.set_color("k", None).unwrap().unwrap().custom_color, None);
+        assert!(s.set_color("absent", None).is_none());
+    }
+
+    #[test]
+    fn websites_survive_a_scan_that_missed_them() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        let mut d = seen("k", true);
+        d.websites = vec![crate::web::WebSite { url: "http://192.168.1.9".into(), port: 80, https: false, title: Some("Box".into()), server: None, status: 200, link: String::new() }];
+        s.merge(d, 1);
+        let again = s.merge(seen("k", true), 2);
+        assert_eq!(again.websites.len(), 1);
+        assert_eq!(again.web_url.as_deref(), Some("http://192.168.1.9"));
+    }
+
+    #[test]
+    fn set_websites_after_inspection() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        s.merge(seen("k", true), 1);
+        let site = crate::web::WebSite { url: "http://192.168.1.9:3000".into(), port: 3000, https: false, title: Some("Dokploy".into()), server: None, status: 200, link: String::new() };
+        let d = s.set_websites("k", vec![site]).unwrap();
+        assert_eq!(d.web_url.as_deref(), Some("http://192.168.1.9:3000"));
+        assert_eq!(d.name, "Dokploy");
+        // Une inspection qui ne trouve plus rien vide la liste (c'est l'état réel).
+        assert!(s.set_websites("k", vec![]).unwrap().websites.is_empty());
+        assert!(s.set_websites("absent", vec![]).is_none());
+    }
+
+    #[test]
+    fn custom_icon_is_kept_and_validated() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        s.merge(seen("k", true), 1);
+        let d = s.set_icon("k", Some("gamepad-2".into())).unwrap().unwrap();
+        assert_eq!(d.custom_icon.as_deref(), Some("gamepad-2"));
+        // Reste après un nouveau scan.
+        assert_eq!(s.merge(seen("k", true), 2).custom_icon.as_deref(), Some("gamepad-2"));
+        // Noms refusés : majuscules, espaces, chemins, trop longs.
+        for bad in ["Router", "a b", "../x", "<svg>", &"x".repeat(65)] {
+            assert!(s.set_icon("k", Some(bad.to_string())).unwrap().is_err(), "{bad} devrait être refusé");
+        }
+        // None = revenir à l'icône automatique.
+        assert_eq!(s.set_icon("k", None).unwrap().unwrap().custom_icon, None);
+        assert!(s.set_icon("absent", None).is_none());
     }
 
     #[test]

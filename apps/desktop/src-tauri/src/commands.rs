@@ -125,6 +125,73 @@ pub fn parse_choice(mode: &str, host: Option<String>) -> Result<store::ParentCho
     }
 }
 
+/// Détails lus à la demande (clic sur un appareil) pour ne pas ralentir le scan : sites web.
+#[tauri::command]
+pub async fn inspect_device(app: AppHandle, key: String) -> Res<Device> {
+    let state = app.state::<AppState>();
+    let (ip, online, names) = {
+        let s = state.store.lock().unwrap();
+        let d = s.devices.get(&key).ok_or("appareil inconnu")?;
+        let names: Vec<String> = [&d.dns_name, &d.mdns_name].iter().filter_map(|n| (*n).clone()).collect();
+        (d.ip, d.online, names)
+    };
+    let Some(ip) = ip.filter(|_| online) else {
+        return Ok(state.store.lock().unwrap().devices[&key].clone());
+    };
+    // Sites web et nom vérifié en parallèle.
+    let (sites, host) = tokio::join!(
+        constellation_core::web::probe_websites(ip),
+        constellation_core::web::verified_host(ip, names)
+    );
+    let mut s = state.store.lock().unwrap();
+    let d = s.set_web(&key, sites, host).ok_or("appareil inconnu")?;
+    s.save().map_err(|e| e.to_string())?;
+    let _ = app.emit("device", &d);
+    Ok(d)
+}
+
+/// Change l'icône d'un appareil (nom Lucide), ou revient à l'automatique avec None.
+#[tauri::command]
+pub fn set_icon(state: State<AppState>, key: String, icon: Option<String>) -> Res<Device> {
+    let mut s = state.store.lock().unwrap();
+    let d = s.set_icon(&key, icon).ok_or("appareil inconnu")??;
+    s.save().map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// Change la couleur d'un appareil, ou revient à celle de son type avec None.
+#[tauri::command]
+pub fn set_color(state: State<AppState>, key: String, color: Option<String>) -> Res<Device> {
+    let mut s = state.store.lock().unwrap();
+    let d = s.set_color(&key, color).ok_or("appareil inconnu")??;
+    s.save().map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// Range plusieurs appareils sous un hôte (⌘G).
+#[tauri::command]
+pub fn group_devices(app: AppHandle, state: State<AppState>, host: String, keys: Vec<String>) -> Res<Vec<Device>> {
+    let mut s = state.store.lock().unwrap();
+    let changed = s.group_under(&host, &keys).ok_or("hôte inconnu")?;
+    s.save().map_err(|e| e.to_string())?;
+    for d in &changed {
+        let _ = app.emit("device", d);
+    }
+    Ok(changed)
+}
+
+/// Sort des appareils de leur groupe (⇧⌘G).
+#[tauri::command]
+pub fn ungroup_devices(app: AppHandle, state: State<AppState>, keys: Vec<String>) -> Res<Vec<Device>> {
+    let mut s = state.store.lock().unwrap();
+    let changed = s.ungroup(&keys);
+    s.save().map_err(|e| e.to_string())?;
+    for d in &changed {
+        let _ = app.emit("device", d);
+    }
+    Ok(changed)
+}
+
 /// Rattache un appareil à un hôte, le détache, ou revient à l'automatique.
 #[tauri::command]
 pub fn set_parent(app: AppHandle, state: State<AppState>, key: String, mode: String, host: Option<String>) -> Res<Vec<Device>> {

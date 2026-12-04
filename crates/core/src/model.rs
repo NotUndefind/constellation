@@ -40,7 +40,7 @@ impl DeviceKind {
             Self::Console => "Console",
             Self::SmartHome => "Maison connectée",
             Self::Server => "Serveur",
-            Self::VirtualMachine => "Machine virtuelle",
+            Self::VirtualMachine => "Machine hébergée",
             Self::ThisMac => "Ce Mac",
             Self::Unknown => "Appareil",
         }
@@ -86,12 +86,24 @@ pub struct Device {
     // Données de l'utilisateur, conservées entre les scans.
     pub custom_name: Option<String>,
     pub note: Option<String>,
+    /// Icône choisie par l'utilisateur (nom d'icône Lucide, ex. « gamepad-2 »).
+    #[serde(default)]
+    pub custom_icon: Option<String>,
+    /// Couleur choisie par l'utilisateur (nom de la palette de l'interface, ex. « indigo »).
+    #[serde(default)]
+    pub custom_color: Option<String>,
     pub first_seen: u64,
     pub last_seen: u64,
     /// Nom affiché, calculé (custom > mDNS > NetBIOS > DNS > fabricant).
     pub name: String,
     /// Une URL web si l'appareil expose une page (port 80/443 ou service _http).
     pub web_url: Option<String>,
+    /// Services web trouvés (port, titre de la page, serveur).
+    #[serde(default)]
+    pub websites: Vec<crate::web::WebSite>,
+    /// Nom DNS ou Bonjour vérifié (il renvoie bien vers cette IP), utilisé dans les liens web.
+    #[serde(default)]
+    pub web_host: Option<String>,
 
     // ---------- Regroupement par machine physique (cf. group.rs) ----------
     /// Hyperviseur d'une VM, déduit de sa MAC (« Proxmox », « VMware »…).
@@ -119,6 +131,16 @@ pub fn key_for(mac: Option<&str>, ip: Option<Ipv4Addr>) -> String {
     }
 }
 
+/// Titres de page qui ne disent rien de l'appareil.
+pub fn is_generic_title(t: &str) -> bool {
+    const EXACT: &[&str] = &["login", "log in", "sign in", "connexion", "index", "home", "welcome", "untitled", "document",
+        "redirect", "redirecting", "loading", "web server", "it works!", "error", "page not found", "opening"];
+    const CONTAINS: &[&str] = &["404", "403 forbidden", "401 unauthorized", "400 ", "500 internal", "502 bad gateway", "503 service",
+        "not found", "default page", "welcome to nginx", "it works", "plain http request"];
+    let l = t.trim().trim_end_matches(['.', '…']).trim().to_lowercase();
+    l.chars().count() < 3 || EXACT.contains(&l.as_str()) || CONTAINS.iter().any(|c| l.contains(c))
+}
+
 /// Vrai pour les noms générés : identifiants hexadécimaux, UUID (ex. Home Assistant).
 pub fn looks_generated(name: &str) -> bool {
     let core: String = name.chars().filter(|c| *c != '-').collect();
@@ -142,6 +164,11 @@ pub fn clean_hostname(name: &str) -> String {
 impl Device {
     /// Recalcule les champs dérivés (nom affiché, type, URL web).
     pub fn finalize(&mut self) {
+        if let Some(ip) = self.ip {
+            for w in &mut self.websites {
+                w.link = crate::web::with_host(&w.url, ip, self.web_host.as_deref());
+            }
+        }
         self.kind = crate::kind::infer(self);
         self.kind_label = self.kind.label().to_string();
         self.name = self.display_name();
@@ -167,6 +194,10 @@ impl Device {
         if self.is_self {
             return "Ce Mac".into();
         }
+        // Dernier recours avant le fabricant : le titre du site web, s'il est parlant.
+        if let Some(t) = crate::web::best(&self.websites).and_then(|w| w.title.as_deref()).filter(|t| !is_generic_title(t)) {
+            return t.to_string();
+        }
         match (&self.vendor, self.kind) {
             (Some(v), DeviceKind::Unknown) => format!("Appareil {v}"),
             (Some(v), k) => format!("{} {v}", k.label()),
@@ -176,6 +207,9 @@ impl Device {
     }
 
     fn guess_web_url(&self) -> Option<String> {
+        if let Some(w) = crate::web::best(&self.websites) {
+            return Some(if w.link.is_empty() { w.url.clone() } else { w.link.clone() });
+        }
         let ip = self.ip?;
         let http = self.services.iter().find(|s| s.kind.starts_with("_http._tcp") || s.kind.starts_with("_https._tcp"));
         if let Some(s) = http {
@@ -228,6 +262,52 @@ mod tests {
         assert!(looks_generated("3f2a9c10-4b7e-11ee-be56-0242ac120002"));
         assert!(!looks_generated("deadbeef"));
         assert!(!looks_generated("Freebox-Server"));
+    }
+
+    fn web(port: u16, https: bool, title: Option<&str>) -> crate::web::WebSite {
+        crate::web::WebSite { url: crate::web::base_url(Ipv4Addr::new(192, 168, 1, 30), port, https), port, https, title: title.map(str::to_string), server: None, status: 200, link: String::new() }
+    }
+
+    #[test]
+    fn website_gives_url_and_last_resort_name() {
+        let mut d = dev();
+        d.websites = vec![web(80, false, None), web(5001, true, Some("Synology DiskStation - NAS"))];
+        d.finalize();
+        assert_eq!(d.web_url.as_deref(), Some("https://192.168.1.30:5001"));
+        assert_eq!(d.name, "Synology DiskStation - NAS", "pas d'autre nom : on prend le titre du site");
+        d.dns_name = Some("nas.home".into());
+        d.finalize();
+        assert_eq!(d.name, "nas", "un vrai nom réseau passe avant le titre");
+        // Titres génériques ignorés comme nom.
+        let mut g = dev();
+        g.vendor = Some("Dell".into());
+        g.websites = vec![web(80, false, Some("Login"))];
+        g.finalize();
+        assert_eq!(g.name, "Ordinateur Dell", "« Login » n'est pas un nom");
+    }
+
+    #[test]
+    fn links_use_the_verified_hostname() {
+        let mut d = dev();
+        d.websites = vec![web(80, false, Some("Pi-hole")), web(8006, true, Some("Proxmox"))];
+        d.web_host = Some("pi.hole".into());
+        d.finalize();
+        assert_eq!(d.web_url.as_deref(), Some("http://pi.hole"));
+        assert_eq!(d.websites[1].link, "https://pi.hole:8006");
+        d.web_host = None;
+        d.finalize();
+        assert_eq!(d.websites[0].link, "http://192.168.1.30");
+    }
+
+    #[test]
+    fn generic_titles_from_a_real_network() {
+        for t in ["Error 404 - Page Not Found", "404 Not Found", "Opening...", "Apache2 Debian Default Page: It works",
+            "400 The plain HTTP request was sent to HTTPS port", "403 Forbidden", "Welcome to nginx!", "Loading…", "Redirecting"] {
+            assert!(is_generic_title(t), "{t} devrait être ignoré");
+        }
+        for t in ["Pi-hole pihole", "Home Assistant", "Freebox OS :: Identification", "Dokploy", "Nginx Proxy Manager", "Brother MFC-J491DW"] {
+            assert!(!is_generic_title(t), "{t} est utile");
+        }
     }
 
     #[test]
