@@ -1,0 +1,108 @@
+// Tests du modèle du tableau : node --test apps/desktop/ui/tests/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ipToInt, ipSpan, buildRows, compare, matches } from '../js/table-model.js';
+
+const dev = (key, ip, extra = {}) => ({ key, ip, name: extra.name ?? key, online: true, latencyMs: 1, ...extra });
+
+// Un labo maison : un hôte Proxmox et ses VMs.
+function lab() {
+  return [
+    dev('host', '192.168.1.175', { name: 'Dell', hostOf: 'Proxmox' }),
+    dev('vm1', '192.168.1.150', { name: 'nextcloud', parentKey: 'host' }),
+    dev('vm2', '192.168.1.181', { name: 'homeassistant', parentKey: 'host' }),
+    dev('vm3', '192.168.1.161', { name: 'cloudflared', parentKey: 'host', online: false }),
+    dev('box', '192.168.1.254', { name: 'Freebox' }),
+    dev('tv', '192.168.1.45', { name: 'Chromecast', online: false }),
+  ];
+}
+
+test('ipToInt trie numériquement', () => {
+  assert.ok(ipToInt('192.168.1.9') < ipToInt('192.168.1.10'));
+  assert.equal(ipToInt(null), Number.MAX_SAFE_INTEGER);
+});
+
+test('ipSpan résume une plage', () => {
+  assert.equal(ipSpan(['192.168.1.181', '192.168.1.150', '192.168.1.175']), '192.168.1.150 – .181');
+  assert.equal(ipSpan(['192.168.1.4']), '192.168.1.4');
+  assert.equal(ipSpan(['10.0.0.1', '10.0.1.2']), '10.0.0.1 – 10.0.1.2');
+  assert.equal(ipSpan([]), '');
+  assert.equal(ipSpan([null, '10.0.0.3']), '10.0.0.3');
+});
+
+test('les VMs sont repliées sous leur hôte', () => {
+  const rows = buildRows(lab(), { expanded: new Set() });
+  assert.deepEqual(new Set(rows.map((r) => r.device.key)), new Set(['host', 'box', 'tv']));
+  const host = rows.find((r) => r.device.key === 'host');
+  assert.equal(host.childCount, 3);
+  assert.equal(host.onlineChildren, 2);
+  assert.equal(host.span, '192.168.1.150 – .181');
+  assert.ok(!rows.some((r) => r.device.key === 'vm1'), 'VMs cachées quand replié');
+});
+
+test('déplier montre les VMs juste sous l’hôte, triées par IP', () => {
+  const rows = buildRows(lab(), { expanded: new Set(['host']), sort: { col: 'ip', dir: 1 } });
+  const keys = rows.map((r) => r.device.key);
+  const i = keys.indexOf('host');
+  assert.deepEqual(keys.slice(i + 1, i + 4), ['vm1', 'vm3', 'vm2']);
+  assert.equal(rows[i + 1].depth, 1);
+  assert.equal(rows[i].depth, 0);
+});
+
+test('tri par IP par défaut, en ligne d’abord', () => {
+  const keys = buildRows(lab(), { expanded: new Set() }).map((r) => r.device.key);
+  assert.deepEqual(keys, ['host', 'box', 'tv']);
+});
+
+test('tri par nom décroissant', () => {
+  const keys = buildRows(lab(), { sort: { col: 'name', dir: -1 }, onlineFirst: false }).map((r) => r.device.key);
+  assert.deepEqual(keys, ['box', 'host', 'tv']);
+});
+
+test('filtre « en ligne » : un hôte reste si une de ses VMs est en ligne', () => {
+  const devices = lab();
+  devices[0].online = false; // hôte éteint, VMs encore vues
+  const rows = buildRows(devices, { filter: 'online', expanded: new Set(['host']) });
+  const keys = rows.map((r) => r.device.key);
+  assert.ok(keys.includes('host'));
+  assert.ok(keys.includes('vm1'));
+  assert.ok(!keys.includes('vm3'), 'VM hors ligne masquée');
+  assert.ok(!keys.includes('tv'));
+});
+
+test('filtre « hors ligne »', () => {
+  const keys = buildRows(lab(), { filter: 'offline', expanded: new Set(['host']) }).map((r) => r.device.key);
+  assert.deepEqual(keys, ['host', 'vm3', 'tv']);
+});
+
+test('la recherche trouve une VM et déplie son hôte', () => {
+  const rows = buildRows(lab(), { query: 'homeassistant', expanded: new Set() });
+  assert.deepEqual(rows.map((r) => r.device.key), ['host', 'vm2']);
+  assert.equal(rows[0].forcedOpen, true);
+});
+
+test('masquer les hors ligne', () => {
+  const keys = buildRows(lab(), { showOffline: false, expanded: new Set(['host']) }).map((r) => r.device.key);
+  assert.ok(!keys.includes('tv'));
+  assert.ok(!keys.includes('vm3'));
+});
+
+test('un enfant dont le parent a disparu revient à la racine', () => {
+  const rows = buildRows([dev('orphan', '10.0.0.2', { parentKey: 'ghost' })], {});
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].depth, 0);
+});
+
+test('compare : latence vide à la fin, quel que soit le sens', () => {
+  const a = { online: true, latencyMs: null }, b = { online: true, latencyMs: 5 }, c = { online: true, latencyMs: 2 };
+  assert.deepEqual([a, b, c].sort((x, y) => compare(x, y, 'latency', 1)), [c, b, a]);
+  assert.deepEqual([a, b, c].sort((x, y) => compare(x, y, 'latency', -1)), [b, c, a]);
+});
+
+test('matches cherche dans tous les champs, mots multiples', () => {
+  const d = { name: 'NAS', ip: '192.168.1.30', vendor: 'Synology', note: 'sauvegardes', services: [{ label: 'Time Machine' }] };
+  assert.ok(matches(d, 'syno 1.30'));
+  assert.ok(matches(d, 'time machine'));
+  assert.ok(!matches(d, 'apple'));
+  assert.ok(matches(d, ''));
+});

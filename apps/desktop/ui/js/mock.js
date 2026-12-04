@@ -1,0 +1,97 @@
+// Faux moteur pour prévisualiser l'interface dans un navigateur (sans Tauri).
+
+const handlers = new Map();
+let settings = { theme: 'system', customRange: null, liveInterval: 30, showOffline: true };
+const now = () => Math.floor(Date.now() / 1000);
+
+const SAMPLE = [
+  ['8c:97:ea:11:22:33', '192.168.1.254', 'Freebox', 'router', 'Box / routeur', { isGateway: true, dnsName: 'freebox-server.home', latencyMs: 2.1, webUrl: 'http://192.168.1.254' }],
+  ['aa:8a:fe:10:20:30', '192.168.1.84', 'Ce Mac', 'thisMac', 'Ce Mac', { isSelf: true, randomMac: true, vendor: null, mdnsName: 'MacBook-Air.local.', latencyMs: 0 }],
+  ['3c:07:54:12:34:56', '192.168.1.21', 'Apple', 'phone', 'Téléphone', { mdnsName: 'iPhone.local.', model: 'iPhone15,2', latencyMs: 38, services: [['_companion-link._tcp', 'Appareil Apple', 49153]] }],
+  ['6c:2b:59:0a:1b:2c', '192.168.1.175', 'Dell', 'server', 'Serveur', { hostOf: 'Proxmox', dnsName: 'pve.home', latencyMs: 1.2, webUrl: 'https://192.168.1.175:8006' }],
+  ['bc:24:11:a1:b2:c3', '192.168.1.177', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'pi.hole', latencyMs: 4.6, services: [['_http._tcp', 'Page web', 80], ['_ssh._tcp', 'SSH', 22]], webUrl: 'http://192.168.1.177' }],
+  ['bc:24:11:d4:e5:f6', '192.168.1.150', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'nextcloud.home', latencyMs: 3.1 }],
+  ['bc:24:11:17:28:39', '192.168.1.161', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'cloudflared.home', latencyMs: 2.9 }],
+  ['bc:24:11:4a:5b:6c', '192.168.1.180', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'proxmox.home', latencyMs: 2.2 }],
+  ['bc:24:11:7d:8e:9f', '192.168.1.176', 'Proxmox', 'virtualMachine', 'Machine virtuelle', { hypervisor: 'Proxmox', parentKey: '6c:2b:59:0a:1b:2c', online: false, lastSeen: now() - 5400 }],
+  ['a8:29:48:0c:1d:2e', '192.168.1.181', 'TP-Link', 'virtualMachine', 'Machine virtuelle', { manualParent: '6c:2b:59:0a:1b:2c', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'homeassistant.home', latencyMs: 5.5 }],
+  ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]], webUrl: 'http://192.168.1.30:5000' }],
+  ['ec:71:db:3f:40:51', '192.168.1.101', 'Reolink', 'camera', 'Caméra', { latencyMs: 12 }],
+  ['1c:c3:ab:62:73:84', '192.168.1.69', 'Espressif', 'smartHome', 'Maison connectée', { mdnsName: 'prise-bureau.local.', latencyMs: 21, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
+  ['f4:f5:d8:00:11:22', '192.168.1.45', 'Google', 'tv', 'TV / streaming', { mdnsName: 'Chromecast-Salon.local.', model: 'Chromecast Ultra', latencyMs: 9.8, services: [['_googlecast._tcp', 'Chromecast', 8009]] }],
+  ['00:0e:58:aa:bb:01', '192.168.1.52', 'Sonos', 'speaker', 'Enceinte', { mdnsName: 'Sonos-Cuisine.local.', latencyMs: 6.2, services: [['_sonos._tcp', 'Sonos', 1443], ['_spotify-connect._tcp', 'Spotify Connect', 1400]] }],
+  ['00:80:77:12:34:56', '192.168.1.60', 'Brother', 'printer', 'Imprimante', { mdnsName: 'Brother-HL-L2350.local.', latencyMs: 3.3, services: [['_ipp._tcp', 'Imprimante (IPP)', 631]] }],
+  ['74:56:3c:95:a6:b7', '192.168.1.117', 'GIGA-BYTE', 'computer', 'Ordinateur', { netbiosName: 'DESKTOP-4F2K', netbiosGroup: 'WORKGROUP', online: false, lastSeen: now() - 7200 }],
+  ['da:a1:19:42:00:07', '192.168.1.88', null, 'unknown', 'Appareil', { randomMac: true, online: false, lastSeen: now() - 86400 * 3 }],
+];
+
+function device([mac, ip, vendor, kind, kindLabel, extra]) {
+  const services = (extra.services || []).map(([k, label, port]) => ({ kind: k, label, port }));
+  const d = {
+    key: mac, ip, mac, vendor, kind, kindLabel, online: true, latencyMs: null, randomMac: false,
+    isGateway: false, isSelf: false, dnsName: null, mdnsName: null, netbiosName: null, netbiosGroup: null,
+    model: null, customName: null, note: null, hypervisor: null, hostOf: null, parentKey: null, manualParent: null, detached: false, firstSeen: now() - 86400 * 12, lastSeen: now(), webUrl: null,
+    ...extra, services,
+  };
+  d.name = d.customName || d.mdnsName?.replace(/\.local\.?$/, '') || d.netbiosName || d.dnsName?.replace(/\.home$/, '') || (vendor ? `${kindLabel === 'Appareil' ? 'Appareil' : kindLabel} ${vendor}` : ip);
+  if (d.isSelf) d.name = 'Ce Mac';
+  return d;
+}
+
+const store = new Map(SAMPLE.map((s) => { const d = device(s); return [d.key, d]; }));
+
+function fire(event, payload) { handlers.get(event)?.forEach((fn) => fn({ payload })); }
+
+let timer = null;
+function fakeScan(range, live) {
+  clearTimeout(timer);
+  fire('scan-state', { running: true, live, range });
+  fire('scan', { type: 'started', range, total: 254 });
+  const steps = [
+    [150, () => fire('scan', { type: 'phase', label: 'Ping de la plage', progress: 0.1 })],
+    ...[...store.values()].filter((d) => d.online).map((d, i) => [250 + i * 90, () => fire('device', { ...d, lastSeen: now() })]),
+    [1400, () => fire('scan', { type: 'phase', label: 'Identification des noms', progress: 0.65 })],
+    [2200, () => fire('scan', { type: 'phase', label: 'Écoute Bonjour', progress: 0.85 })],
+    [2900, () => { fire('scan', { type: 'finished', online: 10, durationMs: 2870, cancelled: false }); fire('scan-state', { running: false, live: false }); }],
+  ];
+  for (const [t, fn] of steps) setTimeout(fn, t);
+}
+
+export async function invoke(cmd, args) {
+  switch (cmd) {
+    case 'get_settings': return settings;
+    case 'set_settings': settings = { ...args.settings }; return settings;
+    case 'network_info': return { interfaces: [{ name: 'en0', ip: '192.168.1.84', mask: '255.255.255.0', prefix: 24, range: '192.168.1.1 - 192.168.1.254', hosts: 254 }], defaultInterface: 'en0', gateway: '192.168.1.254', defaultRange: '192.168.1.1 - 192.168.1.254', defaultHosts: 254 };
+    case 'check_range': {
+      const t = String(args.text).trim();
+      if (!/^\d+\.\d+\.\d+\.\d+(\s*[-–]\s*[\d.]+|\/\d+)?$/.test(t)) throw 'adresse IP invalide : ' + t;
+      return { range: t.replace(/\s*[-–]\s*/, ' - '), hosts: 99 };
+    }
+    case 'known_devices': return [...store.values()].map((d) => ({ ...d, online: false, latencyMs: null }));
+    case 'update_device': {
+      const d = store.get(args.key);
+      Object.assign(d, { customName: args.customName, note: args.note });
+      d.name = d.customName || device(SAMPLE.find((s) => s[0] === d.key)).name;
+      return { ...d };
+    }
+    case 'forget_device': store.delete(args.key); return null;
+    case 'set_parent': {
+      const d = store.get(args.key);
+      d.detached = args.mode === 'none';
+      d.manualParent = args.mode === 'host' ? args.host : null;
+      d.parentKey = args.mode === 'host' ? args.host : args.mode === 'none' ? null : (d.hypervisor ? '6c:2b:59:0a:1b:2c' : null);
+      return [{ ...d }];
+    }
+    case 'open_url': window.open(args.url, '_blank'); return null;
+    case 'open_local_network_settings': return null;
+    case 'start_scan': { const r = args.range || '192.168.1.1 - 192.168.1.254'; fakeScan(r, args.live); return r; }
+    case 'stop_scan': fire('scan-state', { running: false, live: false }); return null;
+    default: throw `commande inconnue : ${cmd}`;
+  }
+}
+
+export async function listen(event, fn) {
+  if (!handlers.has(event)) handlers.set(event, new Set());
+  handlers.get(event).add(fn);
+  return () => handlers.get(event).delete(fn);
+}

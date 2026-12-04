@@ -1,0 +1,157 @@
+// Inspecteur : détail de l'appareil sélectionné, machines hébergées, rattachement, nom et description.
+
+import { api } from '../api.js';
+import { state, on, emit } from '../store.js';
+import { h, fill, svgIcon, button, pill, kindGlyph, copyText, openSheet, statusDot, toast } from '../ui.js';
+import { formatLatency, relativeDate, fullDate } from '../format.js';
+import { childrenOf, ipSpan } from '../table-model.js';
+import { updateDevice, forgetDevice, setParent } from '../actions.js';
+
+function infoRow(key, value, { copy, mono, extra } = {}) {
+  const empty = value == null || value === '';
+  return h('li', { class: 'info-row' },
+    h('span', { class: 'info-key' }, key),
+    h('span', { class: `info-val${empty ? ' is-empty' : ''}` }, h('span', { class: mono ? 'mono' : null }, empty ? '—' : value), extra),
+    copy && !empty
+      ? h('button', { type: 'button', class: 'icon-btn info-act', title: `Copier`, 'aria-label': `Copier ${key.toLowerCase()}`, onClick: () => copyText(String(value), `${key} copiée`) }, svgIcon('copy', 13))
+      : h('span'));
+}
+
+function group(title, body, count) {
+  return h('section', { class: 'grp' },
+    h('div', { class: 'grp-head grp-head--static' }, h('h2', { class: 'grp-title' }, title), count != null && h('span', { class: 'grp-count' }, count)),
+    body);
+}
+
+function autoName(d) {
+  return d.mdnsName?.replace(/\.local\.?$/, '') || d.netbiosName || d.mdnsInstance || d.dnsName || d.vendor || d.ip || 'Appareil';
+}
+
+/** Feuille de modification du nom et de la description. */
+export function editDevice(d) {
+  return openSheet((close) => {
+    const name = h('input', { class: 'field-input', id: 'f-name', value: d.customName || '', placeholder: d.name, autofocus: true });
+    const note = h('textarea', { class: 'field-area', id: 'f-note', placeholder: 'Ex. TV du salon, NAS de sauvegarde…' }, d.note || '');
+    const save = async () => {
+      try { await updateDevice(d.key, name.value, note.value); close(true); }
+      catch (err) { toast(`Enregistrement impossible : ${err}`, 'red'); }
+    };
+    note.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(); });
+    return h('form', { class: 'sheet-body', onSubmit: (e) => { e.preventDefault(); save(); } },
+      h('h2', { class: 'sheet-title' }, 'Renommer l\'appareil'),
+      h('p', { class: 'sheet-lead' }, 'Le nom et la description sont gardés sur ce Mac, liés à l\'adresse MAC.'),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'f-name' }, 'Nom'), name,
+        h('span', { class: 'field-help' }, `Laisse vide pour garder « ${autoName(d)} ».`)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'f-note' }, 'Description'), note),
+      h('div', { class: 'sheet-actions' }, button('Annuler', { onClick: () => close(null) }), h('button', { type: 'submit', class: 'btn btn--primary' }, 'Enregistrer')));
+  }, { label: 'Renommer l\'appareil' });
+}
+
+/** Menu « Rattachement » : automatique, aucun, ou un hôte au choix. */
+function parentPicker(d, all) {
+  const current = d.detached ? 'none' : d.manualParent ? `host:${d.manualParent}` : 'auto';
+  const hosts = all
+    .filter((x) => x.key !== d.key && !x.parentKey && x.parentKey !== d.key)
+    .sort((a, b) => (b.hostOf ? 1 : 0) - (a.hostOf ? 1 : 0) || a.name.localeCompare(b.name, 'fr'));
+  const autoLabel = d.parentKey && !d.manualParent && !d.detached
+    ? `Automatique (${all.find((x) => x.key === d.parentKey)?.name || '?'})` : 'Automatique';
+  const sel = h('select', { class: 'select', 'aria-label': 'Machine hôte' },
+    h('option', { value: 'auto' }, autoLabel),
+    h('option', { value: 'none' }, 'Aucun (jamais regrouper)'),
+    h('optgroup', { label: 'Rattacher à…' }, hosts.map((x) => h('option', { value: `host:${x.key}` }, `${x.name}${x.ip ? ' — ' + x.ip : ''}${x.hostOf ? ' (hôte ' + x.hostOf + ')' : ''}`))));
+  sel.value = current;
+  sel.addEventListener('change', () => {
+    const v = sel.value;
+    if (v.startsWith('host:')) setParent(d.key, 'host', v.slice(5));
+    else setParent(d.key, v);
+  });
+  return h('span', { class: 'select-wrap' }, sel);
+}
+
+export function mountInspector(el) {
+  function render() {
+    const key = state.selected;
+    const d = key && state.devices.get(key);
+    if (!d) {
+      fill(el, h('div', { class: 'insp-empty' }, h('div', { class: 'brand-mark', 'aria-hidden': 'true' }),
+        h('p', null, 'Sélectionne un appareil pour voir son détail.'),
+        h('p', null, '↑ ↓ pour naviguer, → ← pour déplier un hôte.')));
+      return;
+    }
+    const all = [...state.devices.values()];
+    const kids = childrenOf(all, d.key);
+    const parent = d.parentKey && state.devices.get(d.parentKey);
+
+    const head = h('header', { class: 'insp-head' },
+      kindGlyph(d.kind, 44),
+      h('div', { style: 'min-width:0' },
+        h('h1', { class: 'insp-name' }, d.name),
+        h('div', { class: 'insp-sub' },
+          h('span', null, d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `VM ${d.hypervisor}` : d.kindLabel),
+          d.vendor && h('span', null, d.vendor), d.model && h('span', null, d.model))),
+      h('div', { class: 'insp-actions' },
+        h('button', { type: 'button', class: 'icon-btn', title: 'Renommer (⌘E)', 'aria-label': 'Renommer', onClick: () => editDevice(d) }, svgIcon('edit')),
+        h('button', { type: 'button', class: 'icon-btn', title: 'Fermer (⌘D)', 'aria-label': 'Fermer le détail', onClick: () => emit('toggle-inspector') }, svgIcon('close'))));
+
+    const stateLine = h('div', { class: 'insp-state' },
+      d.online ? pill('En ligne', 'green') : pill('Hors ligne'),
+      h('span', { class: 'num' }, d.online ? (d.isSelf ? 'ce Mac' : d.latencyMs != null ? `ping ${formatLatency(d.latencyMs)}` : 'répond sans ping') : d.lastSeen ? `vu ${relativeDate(d.lastSeen)}` : ''),
+      d.isGateway && pill('Box / passerelle', 'teal'));
+
+    const hosted = kids.length ? group(d.hostOf ? `Machines sur cet hôte` : 'Autres adresses IP', h('div', null,
+      h('div', { class: 'child-row', style: 'cursor:default;background:none' }, h('span'), h('span', { class: 'child-ip num' }, ipSpan([d.ip, ...kids.map((k) => k.ip)])), h('span', { class: 'child-ip' }, `${kids.filter((k) => k.online).length}/${kids.length} en ligne`)),
+      kids.map((k) => h('div', { class: 'child-row', role: 'button', tabIndex: 0, title: 'Voir le détail', onClick: () => emit('select', k.key), onKeydown: (e) => { if (e.key === 'Enter') emit('select', k.key); } },
+        statusDot(k.online), h('span', { class: 'child-name' }, k.name), h('span', { class: 'child-ip num' }, k.ip || '—')))), kids.length) : null;
+
+    const network = group('Réseau', h('ul', { class: 'info' },
+      infoRow('Adresse IP', d.ip, { copy: true, mono: true }),
+      infoRow('Adresse MAC', d.mac, { copy: true, mono: true, extra: d.randomMac && pill('privée', 'orange') }),
+      infoRow('Fabricant', d.vendor || (d.randomMac ? 'Inconnu (MAC privée)' : null)),
+      d.hypervisor && infoRow('Virtualisation', `VM ${d.hypervisor}`),
+      h('li', { class: 'info-row' }, h('span', { class: 'info-key' }, 'Hébergé sur'),
+        h('span', { class: 'info-val' }, parent ? h('button', { type: 'button', class: 'host-link', onClick: () => emit('select', parent.key) }, `${parent.name} — ${parent.ip}`) : h('span', { class: 'muted' }, kids.length ? 'c\'est un hôte' : '—')),
+        h('span')),
+      !kids.length && h('li', { class: 'info-row' }, h('span', { class: 'info-key' }, 'Rattachement'), h('span', { class: 'info-val' }, parentPicker(d, all)), h('span'))));
+
+    const names = group('Noms sur le réseau', h('ul', { class: 'info' },
+      infoRow('Bonjour', d.mdnsName?.replace(/\.$/, ''), { copy: true }),
+      d.mdnsInstance && infoRow('Nom annoncé', d.mdnsInstance),
+      infoRow('Windows', d.netbiosName && (d.netbiosGroup ? `${d.netbiosName} · ${d.netbiosGroup}` : d.netbiosName)),
+      infoRow('DNS', d.dnsName, { copy: true }),
+      infoRow('Modèle', d.model)));
+
+    const services = d.services?.length ? group('Services', h('div', null, d.services.map((s) => h('div', { class: 'svc-row' },
+      h('span', { class: 'row-text' }, h('span', null, s.label), h('span', { class: 'svc-type' }, s.kind)),
+      s.port ? h('span', { class: 'svc-port num' }, `port ${s.port}`) : h('span')))), d.services.length) : null;
+
+    const history = group('Historique', h('ul', { class: 'info' },
+      infoRow('Première fois', fullDate(d.firstSeen)),
+      infoRow('Dernière fois', d.online ? 'maintenant' : fullDate(d.lastSeen))));
+
+    const foot = h('footer', { class: 'insp-foot' },
+      d.webUrl && button('Ouvrir', { iconName: 'open', size: 'sm', attrs: { title: d.webUrl }, onClick: () => api.openUrl(d.webUrl).catch((e) => toast(String(e), 'red')) }),
+      d.ip && button('Copier l\'IP', { iconName: 'copy', size: 'sm', onClick: () => copyText(d.ip, 'Adresse IP copiée') }),
+      !d.online && button('Oublier', { iconName: 'trash', size: 'sm', attrs: { class: 'btn btn--secondary btn--sm is-end' }, onClick: async () => {
+        const ok = await openSheet((close) => h('div', { class: 'sheet-body' },
+          h('h2', { class: 'sheet-title' }, `Oublier « ${d.name} » ?`),
+          h('p', { class: 'sheet-lead' }, 'Son nom personnalisé et sa description seront effacés. Il réapparaîtra au prochain scan s\'il revient.'),
+          h('div', { class: 'sheet-actions' }, button('Annuler', { onClick: () => close(false) }), button('Oublier', { variant: 'danger', onClick: () => close(true) }))));
+        if (ok) await forgetDevice(d.key);
+      } }));
+
+    fill(el, head, h('div', { class: 'insp-body' },
+      stateLine, d.note && h('p', { class: 'insp-note' }, d.note),
+      hosted, network, names, services, history), foot);
+  }
+
+  on('selection-changed', render);
+  on('devices-changed', (d) => { if (!d || d.key === state.selected || d.parentKey === state.selected || state.devices.get(state.selected)?.parentKey === d.key) render(); });
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && !document.querySelector('dialog[open]')) {
+      const d = state.devices.get(state.selected);
+      if (d) { e.preventDefault(); editDevice(d); }
+    }
+  });
+  render();
+  return { render };
+}
