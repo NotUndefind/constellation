@@ -5,11 +5,19 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Ports web courants : (port, https ?).
+/// Ports web testés : standards, puis ports par défaut des applications auto-hébergées courantes.
+/// (port, https ?) — le protocole est un premier essai, l'autre est tenté en cas d'échec.
 pub const WEB_PORTS: &[(u16, bool)] = &[
-    (80, false), (443, true), (8080, false), (8443, true), (81, false), (8000, false), (8081, false),
-    (3000, false), (5000, false), (5001, true), (8006, true), (8123, false), (9000, false), (9443, true),
-    (8888, false), (10000, true),
+    // Standards et administration
+    (80, false), (443, true), (8080, false), (8443, true), (81, false), (8000, false), (8081, false), (8888, false),
+    (10000, true), (8006, true), (9090, true), (8090, false), (3000, false), (3001, false), (3002, false),
+    // NAS, conteneurs, supervision
+    (5000, false), (5001, true), (9000, false), (9443, true), (19999, false), (8200, false), (8384, false),
+    // Domotique, automatisation
+    (8123, false), (1880, false), (5678, false),
+    // Médias et documents
+    (8096, false), (8920, true), (32400, false), (2283, false), (4533, false), (6875, false), (8989, false), (7878, false),
+    (9696, false), (8686, false), (5055, false),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
@@ -26,6 +34,9 @@ pub struct WebSite {
     /// Adresse à ouvrir : avec le nom DNS de l'appareil s'il est fiable, sinon l'IP.
     #[serde(default)]
     pub link: String,
+    /// « primary » (le lien à ouvrir), « other » (autre service utile) ou « hidden » (doublon, erreur, page par défaut).
+    #[serde(default)]
+    pub role: String,
 }
 
 /// Adresse de base d'un service web : le port par défaut n'est pas écrit.
@@ -151,7 +162,7 @@ async fn try_fetch(c: &reqwest::Client, ip: std::net::Ipv4Addr, port: u16, https
         }
     }
     let title = parse_title(&String::from_utf8_lossy(&body));
-    Some(WebSite { link: url.clone(), url, port, https, title, server, status })
+    Some(WebSite { link: url.clone(), url, port, https, title, server, status, role: String::new() })
 }
 
 /// Lit la page d'accueil d'un service web. Si le protocole annoncé échoue, on tente l'autre
@@ -160,8 +171,23 @@ pub async fn fetch_site(ip: std::net::Ipv4Addr, port: u16, https: bool, timeout:
     let c = client(timeout)?;
     match try_fetch(&c, ip, port, https).await {
         Some(s) => Some(s),
-        None => try_fetch(&c, ip, port, !https).await,
+        None => try_fetch(&c, ip, port, !https).await.map(fix_https_port),
     }
+}
+
+/// Un serveur qui répond « plain HTTP request was sent to HTTPS port » est en HTTPS
+/// (la poignée TLS a échoué, souvent faute de nom de domaine) : on l'enregistre comme tel, sans faux titre.
+pub fn fix_https_port(mut s: WebSite) -> WebSite {
+    let plain_to_tls = s.title.as_deref().is_some_and(|t| t.to_lowercase().contains("plain http request was sent to https"));
+    if plain_to_tls && !s.https {
+        if let Some(ip) = s.url.strip_prefix("http://").and_then(|r| r.split(':').next()).and_then(|h| h.parse().ok()) {
+            s.url = base_url(ip, s.port, true);
+            s.link = s.url.clone();
+        }
+        s.https = true;
+        s.title = None;
+    }
+    s
 }
 
 /// Teste ces ports puis lit la page de chaque port ouvert, en parallèle. Résultat trié par port.
@@ -187,6 +213,18 @@ pub async fn probe_websites(ip: std::net::Ipv4Addr) -> Vec<WebSite> {
     probe_websites_on(ip, WEB_PORTS, std::time::Duration::from_millis(2500)).await
 }
 
+/// Autres sites à proposer en plus du principal : sans le principal ni ses doublons (même titre sur un autre port),
+/// sans les pages d'erreur ou par défaut.
+pub fn secondary(sites: &[WebSite]) -> Vec<&WebSite> {
+    let Some(main) = best(sites) else { return Vec::new() };
+    sites
+        .iter()
+        .filter(|w| w.port != main.port)
+        .filter(|w| !(w.title.is_some() && w.title == main.title))
+        .filter(|w| w.status < 400 && !w.title.as_deref().is_some_and(crate::model::is_generic_title))
+        .collect()
+}
+
 /// Le site le plus utile à ouvrir : avec un titre d'abord, HTTPS standard, puis HTTP standard, puis par port.
 pub fn best(sites: &[WebSite]) -> Option<&WebSite> {
     let rank = |s: &WebSite| {
@@ -203,7 +241,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     fn site(port: u16, https: bool, title: Option<&str>) -> WebSite {
-        WebSite { url: base_url(Ipv4Addr::new(10, 0, 0, 2), port, https), port, https, title: title.map(str::to_string), server: None, status: 200, link: String::new() }
+        WebSite { url: base_url(Ipv4Addr::new(10, 0, 0, 2), port, https), port, https, title: title.map(str::to_string), server: None, status: 200, link: String::new(), role: String::new() }
     }
 
     #[test]
@@ -326,6 +364,68 @@ mod tests {
         assert_eq!(pick_host(ip, &["ailleurs.home", "inconnu"], resolve), None);
         // Une IP écrite comme nom ne sert à rien.
         assert_eq!(pick_host(ip, &["192.168.1.177"], |_| vec![ip]), None);
+    }
+
+    /// Cas réel : NPM sur 443 refuse la poignée TLS sans nom ; le repli HTTP répond
+    /// « 400 The plain HTTP request was sent to HTTPS port ». Ce port est donc en HTTPS.
+    #[test]
+    fn plain_http_to_https_port_means_https() {
+        let ip = Ipv4Addr::new(192, 168, 1, 180);
+        let fallback = WebSite { url: base_url(ip, 443, false), link: String::new(), port: 443, https: false,
+            title: Some("400 The plain HTTP request was sent to HTTPS port".into()), server: Some("openresty".into()), status: 400, role: String::new() };
+        let fixed = fix_https_port(fallback);
+        assert!(fixed.https);
+        assert_eq!(fixed.url, "https://192.168.1.180");
+        assert_eq!(fixed.title, None, "pas de faux titre");
+        // Une vraie page HTTP n'est pas touchée.
+        let ok = site(8080, false, Some("Grafana"));
+        assert_eq!(fix_https_port(ok.clone()), ok);
+    }
+
+    #[test]
+    fn homelab_app_ports_are_probed() {
+        // Ports par défaut des applications auto-hébergées courantes.
+        for (p, app) in [(3001, "Uptime Kuma"), (8096, "Jellyfin"), (32400, "Plex"), (2283, "Immich"), (9090, "Cockpit/Prometheus"),
+            (19999, "Netdata"), (8384, "Syncthing"), (1880, "Node-RED"), (5678, "n8n"), (8989, "Sonarr"), (7878, "Radarr"),
+            (9696, "Prowlarr"), (4533, "Navidrome"), (6875, "BookStack"), (8090, "divers"), (8200, "Duplicati"), (3002, "divers")] {
+            assert!(WEB_PORTS.iter().any(|(x, _)| *x == p), "port {p} ({app}) manquant");
+        }
+        let mut seen = std::collections::HashSet::new();
+        assert!(WEB_PORTS.iter().all(|(p, _)| seen.insert(*p)), "port en double");
+    }
+
+    fn real(port: u16, https: bool, title: Option<&str>, status: u16) -> WebSite {
+        let mut w = site(port, https, title);
+        w.status = status;
+        w
+    }
+
+    /// Le site principal de chaque appareil de ton réseau réel : un seul lien, le plus précis.
+    #[test]
+    fn primary_site_on_a_real_network() {
+        // Nginx Proxy Manager (.180) : 80 = 404 du proxy, 443 = HTTPS sans titre, 81 = l'admin.
+        let npm = [real(80, false, Some("404 Not Found"), 404), real(81, false, Some("Nginx Proxy Manager"), 200), real(443, true, None, 200), real(3000, false, None, 200)];
+        assert_eq!(best(&npm).unwrap().port, 81);
+        // Paperless (.178) : page Apache par défaut sur 80, l'app sur 8000.
+        let paperless = [real(80, false, Some("Apache2 Debian Default Page: It works"), 200), real(8000, false, Some("Paperless-ngx sign in"), 200)];
+        assert_eq!(best(&paperless).unwrap().port, 8000);
+        // Dokploy (.160) : 80 et 443 sans titre, l'app sur 3000.
+        let dokploy = [real(80, false, None, 200), real(443, true, None, 200), real(3000, false, Some("Dokploy"), 200)];
+        assert_eq!(best(&dokploy).unwrap().port, 3000);
+        // Même page en HTTP et HTTPS (Reolink, Brother, Freebox) : HTTPS.
+        let reolink = [real(80, false, Some("Reolink"), 200), real(443, true, Some("Reolink"), 200), real(8000, false, None, 200)];
+        assert_eq!(best(&reolink).unwrap().port, 443);
+        // Uptime Kuma (.162) seul sur 3001.
+        assert_eq!(best(&[real(3001, false, Some("Uptime Kuma"), 200)]).unwrap().port, 3001);
+    }
+
+    #[test]
+    fn other_sites_exclude_the_primary_and_duplicates() {
+        let reolink = vec![real(80, false, Some("Reolink"), 200), real(443, true, Some("Reolink"), 200), real(8000, false, None, 200)];
+        let others = secondary(&reolink);
+        // 80 « Reolink » est le doublon HTTP de la page principale : inutile de le proposer.
+        assert_eq!(others.iter().map(|w| w.port).collect::<Vec<_>>(), vec![8000]);
+        assert!(secondary(&[]).is_empty());
     }
 
     #[test]

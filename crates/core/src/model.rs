@@ -141,6 +141,17 @@ pub fn is_generic_title(t: &str) -> bool {
     l.chars().count() < 3 || EXACT.contains(&l.as_str()) || CONTAINS.iter().any(|c| l.contains(c))
 }
 
+/// Noms d'hôte par défaut des systèmes et conteneurs : ils ne décrivent pas ce qui tourne dessus.
+pub fn is_generic_hostname(name: &str) -> bool {
+    const GENERIC: &[&str] = &["proxmox", "pve", "debian", "ubuntu", "localhost", "docker", "raspberrypi", "lxc", "server",
+        "alpine", "nixos", "fedora", "centos", "rocky", "almalinux", "archlinux", "arch", "host", "vm", "container", "node",
+        "linux", "machine", "default", "unraid", "truenas", "openmediavault", "dietpi", "homeserver"];
+    let n = name.trim().to_lowercase();
+    let n = n.split('.').next().unwrap_or(&n);
+    let numbered = |prefix: &str| n.strip_prefix(prefix).is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit() || c == '-'));
+    GENERIC.contains(&n) || ["ct", "vm", "lxc", "pve", "node", "host"].iter().any(|p| numbered(p))
+}
+
 /// Vrai pour les noms générés : identifiants hexadécimaux, UUID (ex. Home Assistant).
 pub fn looks_generated(name: &str) -> bool {
     let core: String = name.chars().filter(|c| *c != '-').collect();
@@ -169,6 +180,12 @@ impl Device {
                 w.link = crate::web::with_host(&w.url, ip, self.web_host.as_deref());
             }
         }
+        // Un seul lien principal ; les autres services utiles à part ; doublons et erreurs masqués.
+        let primary = crate::web::best(&self.websites).map(|w| w.port);
+        let others: Vec<u16> = crate::web::secondary(&self.websites).iter().map(|w| w.port).collect();
+        for w in &mut self.websites {
+            w.role = if Some(w.port) == primary { "primary" } else if others.contains(&w.port) { "other" } else { "hidden" }.into();
+        }
         self.kind = crate::kind::infer(self);
         self.kind_label = self.kind.label().to_string();
         self.name = self.display_name();
@@ -180,30 +197,42 @@ impl Device {
         if let Some(n) = pick(&self.custom_name) {
             return n;
         }
-        let readable = |o: &Option<String>| pick(o).map(|n| clean_hostname(&n)).filter(|n| !looks_generated(n));
-        if let Some(n) = readable(&self.mdns_name).or_else(|| readable(&self.netbios_name)).or_else(|| readable(&self.mdns_instance)) {
-            return n;
+        // Noms réseau lisibles. Un nom d'hôte générique (« proxmox », « debian », « ct100 »…) ne dit rien :
+        // le titre du site web, s'il est parlant, passe alors devant.
+        let names: Vec<String> = [&self.mdns_name, &self.netbios_name, &self.mdns_instance, &self.dns_name]
+            .iter()
+            .filter_map(|o| pick(o))
+            .map(|n| clean_hostname(&n))
+            .filter(|n| !n.is_empty() && !looks_generated(n) && n.parse::<Ipv4Addr>().is_err())
+            .collect();
+        if let Some(n) = names.iter().find(|n| !is_generic_hostname(n)) {
+            return n.clone();
         }
-        if let Some(n) = pick(&self.dns_name) {
-            let c = clean_hostname(&n);
-            // Les box renvoient parfois l'IP elle-même ou un nom générique.
-            if c.parse::<Ipv4Addr>().is_err() && !c.is_empty() {
-                return c;
-            }
+        if let Some(t) = self.web_title() {
+            return t;
+        }
+        if let Some(n) = names.first() {
+            return n.clone();
         }
         if self.is_self {
             return "Ce Mac".into();
         }
-        // Dernier recours avant le fabricant : le titre du site web, s'il est parlant.
-        if let Some(t) = crate::web::best(&self.websites).and_then(|w| w.title.as_deref()).filter(|t| !is_generic_title(t)) {
-            return t.to_string();
-        }
+
         match (&self.vendor, self.kind) {
             (Some(v), DeviceKind::Unknown) => format!("Appareil {v}"),
             (Some(v), k) => format!("{} {v}", k.label()),
             (None, DeviceKind::Unknown) => self.ip.map(|i| i.to_string()).unwrap_or_else(|| "Appareil".into()),
             (None, k) => k.label().to_string(),
         }
+    }
+
+    /// Titre parlant du site principal (pas une page d'erreur ni « Login »).
+    fn web_title(&self) -> Option<String> {
+        crate::web::best(&self.websites)
+            .filter(|w| w.status < 400)
+            .and_then(|w| w.title.as_deref())
+            .filter(|t| !is_generic_title(t))
+            .map(str::to_string)
     }
 
     fn guess_web_url(&self) -> Option<String> {
@@ -265,7 +294,7 @@ mod tests {
     }
 
     fn web(port: u16, https: bool, title: Option<&str>) -> crate::web::WebSite {
-        crate::web::WebSite { url: crate::web::base_url(Ipv4Addr::new(192, 168, 1, 30), port, https), port, https, title: title.map(str::to_string), server: None, status: 200, link: String::new() }
+        crate::web::WebSite { url: crate::web::base_url(Ipv4Addr::new(192, 168, 1, 30), port, https), port, https, title: title.map(str::to_string), server: None, status: 200, link: String::new(), role: String::new() }
     }
 
     #[test]
@@ -297,6 +326,56 @@ mod tests {
         d.web_host = None;
         d.finalize();
         assert_eq!(d.websites[0].link, "http://192.168.1.30");
+    }
+
+    /// Cas réel : 192.168.1.180, conteneur LXC nommé « proxmox » dans le DNS, qui fait tourner Nginx Proxy Manager.
+    #[test]
+    fn generic_hostname_gives_way_to_the_web_app() {
+        let mut d = dev();
+        d.ip = Some(Ipv4Addr::new(192, 168, 1, 180));
+        d.dns_name = Some("proxmox.lan".into());
+        d.hypervisor = Some("Proxmox".into());
+        let mut e404 = web(80, false, Some("404 Not Found"));
+        e404.status = 404;
+        d.websites = vec![e404, web(81, false, Some("Nginx Proxy Manager")), web(3000, false, None)];
+        d.finalize();
+        assert_eq!(d.name, "Nginx Proxy Manager");
+        assert_eq!(d.web_url.as_deref(), Some("http://192.168.1.30:81"));
+        // Sans site parlant, le nom DNS reste (mieux que rien).
+        d.websites.retain(|w| w.port != 81);
+        d.finalize();
+        assert_eq!(d.name, "proxmox");
+        // Un vrai nom DNS n'est jamais remplacé par le titre du site.
+        let mut p = dev();
+        p.dns_name = Some("pi.hole".into());
+        p.websites = vec![web(80, false, Some("Pi-hole Admin"))];
+        p.finalize();
+        assert_eq!(p.name, "pi.hole");
+    }
+
+    #[test]
+    fn site_roles_one_primary_link() {
+        let mut d = dev();
+        let mut e404 = web(80, false, Some("404 Not Found"));
+        e404.status = 404;
+        d.websites = vec![e404, web(81, false, Some("Nginx Proxy Manager")), web(443, true, None), web(3000, false, None)];
+        d.finalize();
+        let role = |p: u16| d.websites.iter().find(|w| w.port == p).unwrap().role.clone();
+        assert_eq!(role(81), "primary");
+        assert_eq!(role(80), "hidden", "page d'erreur du proxy");
+        assert_eq!(role(443), "other");
+        assert_eq!(role(3000), "other");
+        assert_eq!(d.websites.iter().filter(|w| w.role == "primary").count(), 1);
+    }
+
+    #[test]
+    fn generic_hostnames() {
+        for n in ["proxmox", "pve", "debian", "ubuntu", "localhost", "docker", "raspberrypi", "ct100", "vm101", "lxc", "server", "alpine", "nixos", "fedora"] {
+            assert!(is_generic_hostname(n), "{n}");
+        }
+        for n in ["pi", "nas-salon", "homeassistant", "jellyfin", "proxmox-backup"] {
+            assert!(!is_generic_hostname(n), "{n}");
+        }
     }
 
     #[test]
