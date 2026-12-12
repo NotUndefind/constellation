@@ -92,6 +92,9 @@ pub struct Device {
     /// Couleur choisie par l'utilisateur (nom de la palette de l'interface, ex. « indigo »).
     #[serde(default)]
     pub custom_color: Option<String>,
+    /// Groupe libre auquel l'appareil appartient (id de `DeviceStore::groups`).
+    #[serde(default)]
+    pub group_id: Option<String>,
     pub first_seen: u64,
     pub last_seen: u64,
     /// Nom affiché, calculé (custom > mDNS > NetBIOS > DNS > fabricant).
