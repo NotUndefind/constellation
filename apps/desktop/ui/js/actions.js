@@ -69,8 +69,10 @@ export async function setIcon(key, icon) {
     const d = await api.setIcon(key, icon);
     state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
     emit('devices-changed', d);
+    return true;
   } catch (err) {
     toast(`Icône non enregistrée : ${err}`, 'red');
+    return false;
   }
 }
 
@@ -79,8 +81,10 @@ export async function setColor(key, color) {
     const d = await api.setColor(key, color);
     state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
     emit('devices-changed', d);
+    return true;
   } catch (err) {
     toast(`Couleur non enregistrée : ${err}`, 'red');
+    return false;
   }
 }
 

@@ -5,7 +5,7 @@ import { iconSet, icon } from '../icons.js';
 import { SUGGESTED } from '../icon-set.js';
 import { setIcon, setColor } from '../actions.js';
 import { PALETTE, colorFor } from '../appearance.js';
-import { state } from '../store.js';
+import { state, on } from '../store.js';
 
 const LABELS = new Map(SUGGESTED.map((s) => [s.name, s.label]));
 
@@ -20,6 +20,7 @@ export function openIconPicker(device) {
     color: device.customColor || null,
     defaultIcon: set.iconFor({ kind: device.kind }),
     autoColorLabel: colorFor({ kind: device.kind }).label,
+    read: () => ({ icon: live().customIcon || null, color: live().customColor || null }),
     onIcon: (name) => setIcon(device.key, name),
     onColor: (name) => setColor(device.key, name),
     preview: () => kindGlyph(live(), 52),
@@ -29,12 +30,15 @@ export function openIconPicker(device) {
 
 /**
  * target = { title, label?, icon, color, defaultIcon, autoColorLabel?, onIcon(name|null), onColor(name|null), preview() → Node }
+ * onIcon / onColor renvoient true si le choix est enregistré (la sélection affichée ne bouge qu'alors).
+ * read() (optionnel) relit icône et couleur actuelles quand l'état change ailleurs.
  * icon / color : valeurs personnalisées actuelles (null = automatique). La feuille reste ouverte après chaque choix.
  */
 export function openAppearance(target) {
   const set = iconSet();
   const cur = { icon: target.icon || null, color: target.color || null };
   const shown = () => cur.icon || target.defaultIcon;
+  let off = () => {};
 
   return openSheet((close) => {
     const search = h('input', { type: 'search', class: 'search-input', placeholder: 'Rechercher (ex. console, imprimante, lamp…)', 'aria-label': 'Rechercher une icône', autofocus: true });
@@ -44,9 +48,7 @@ export function openAppearance(target) {
     const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Couleur' });
 
     const refreshPreview = () => preview.replaceChildren(target.preview());
-    const chooseIcon = async (name) => {
-      await target.onIcon(name);
-      cur.icon = name;
+    const syncIcons = () => {
       for (const b of grid.querySelectorAll('.icon-cell')) {
         const on = b.title === shown();
         b.classList.toggle('is-current', on);
@@ -55,8 +57,13 @@ export function openAppearance(target) {
       autoBtn.hidden = !cur.icon;
       refreshPreview();
     };
+    const chooseIcon = async (name) => {
+      if (!(await target.onIcon(name))) return;
+      cur.icon = name;
+      syncIcons();
+    };
     const chooseColor = async (name) => {
-      await target.onColor(name);
+      if (!(await target.onColor(name))) return;
       cur.color = name;
       renderColors();
     };
@@ -70,6 +77,7 @@ export function openAppearance(target) {
           style: `--g-light:${c.light};--g-dark:${c.dark}`, onClick: () => chooseColor(c.name) })));
     }
     renderColors();
+    if (target.read) off = on('devices-changed', () => { Object.assign(cur, target.read()); renderColors(); syncIcons(); });
 
     function render() {
       const q = search.value.trim();
@@ -100,5 +108,5 @@ export function openAppearance(target) {
       h('div', { class: 'sheet-actions', style: 'margin-top:14px' },
         autoBtn,
         button('Fermer', { variant: 'primary', onClick: () => close(null) })));
-  }, { label: target.label || 'Apparence', wide: true, closeOnBackdrop: true });
+  }, { label: target.label || 'Apparence', wide: true, closeOnBackdrop: true }).finally(() => off());
 }

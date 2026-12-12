@@ -55,8 +55,8 @@ export function openGroupSheet(keys) {
     };
     const appearanceBtn = button('Icône et couleur…', { iconName: 'edit', size: 'sm', onClick: () => openAppearance({
       title: 'Apparence du groupe', label: 'Apparence du groupe', icon: draft.icon, color: draft.color, defaultIcon: 'boxes', autoColorLabel: colorFor({}).label,
-      onIcon: (name) => { draft.icon = name || null; syncDraft(); },
-      onColor: (name) => { draft.color = name || null; syncDraft(); },
+      onIcon: (name) => { draft.icon = name || null; syncDraft(); return true; },
+      onColor: (name) => { draft.color = name || null; syncDraft(); return true; },
       preview: () => draftGlyph(52),
     }) });
     const draftPreview = h('span', { class: 'appearance-preview' });

@@ -92,8 +92,9 @@ function openGroupAppearance(g) {
     color: g.color || null,
     defaultIcon: GROUP_ICON,
     autoColorLabel: colorFor({}).label,
-    onIcon: (name) => updateGroup(g.id, { icon: name || '' }),
-    onColor: (name) => updateGroup(g.id, { color: name || '' }),
+    read: () => ({ icon: live().icon || null, color: live().color || null }),
+    onIcon: async (name) => !!(await updateGroup(g.id, { icon: name || '' })),
+    onColor: async (name) => !!(await updateGroup(g.id, { color: name || '' })),
     preview: () => groupGlyph(live(), 52),
   });
 }
@@ -108,8 +109,9 @@ export function mountInspector(el) {
     const nameInput = h('input', { class: 'field-input insp-name-input', type: 'text', value: g.name, 'aria-label': 'Nom du groupe', autocomplete: 'off', spellcheck: false });
     const commit = async () => {
       const name = nameInput.value.trim();
-      if (!name || name === g.name) { nameInput.value = g.name; return; }
-      await updateGroup(g.id, { name });
+      // Rien à enregistrer : on rattrape les rafraîchissements ignorés pendant la saisie.
+      if (!name || name === g.name) { nameInput.value = g.name; render(); return; }
+      if (!(await updateGroup(g.id, { name }))) { nameInput.value = g.name; render(); return; }
       nameInput.value = state.groups.get(g.id)?.name ?? g.name;
     };
     nameInput.addEventListener('blur', commit);
