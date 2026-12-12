@@ -123,3 +123,85 @@ test('recherche et tri par site web', () => {
   const keys = buildRows([c, b, a], { sort: { col: 'web', dir: 1 } }).map((r) => r.device.key);
   assert.deepEqual(keys, ['a', 'b', 'c'], 'sans site à la fin');
 });
+
+// --- Groupes libres ---
+const G1 = { id: 'g1', name: 'ESP', icon: null, color: null };
+function esps(extra = {}) {
+  return [
+    dev('e1', '192.168.1.150', { name: 'capteur-1', groupId: 'g1' }),
+    dev('e2', '192.168.1.151', { name: 'capteur-2', groupId: 'g1', ...extra }),
+    dev('e3', '192.168.1.152', { name: 'capteur-3', groupId: 'g1', online: false }),
+    dev('box', '192.168.1.254', { name: 'Freebox' }),
+  ];
+}
+const grp = (devices, o = {}) => buildRows(devices, { groups: [G1], ...o });
+
+test('groupe libre : en-tête + membres', () => {
+  const rows = grp(esps(), { expanded: new Set(['group:g1']) });
+  assert.equal(rows[0].group.id, 'g1');
+  assert.equal(rows[0].device, null);
+  assert.equal(rows[0].childCount, 3);
+  assert.equal(rows[0].onlineChildren, 2);
+  assert.equal(rows[0].span, '192.168.1.150 – .152');
+  assert.deepEqual(rows.slice(1, 4).map((r) => r.depth), [1, 1, 1]);
+  assert.equal(rows[3].last, true);
+});
+
+test('groupe replié', () => {
+  const rows = grp(esps());
+  assert.equal(rows.filter((r) => r.group).length, 1);
+  assert.equal(rows.length, 2);
+});
+
+test('hôte membre → VM en profondeur 2', () => {
+  const devices = [
+    dev('h', '192.168.1.10', { name: 'hote', groupId: 'g1' }),
+    dev('v', '192.168.1.11', { name: 'vm', parentKey: 'h' }),
+  ];
+  const rows = grp(devices, { expanded: new Set(['group:g1', 'h']) });
+  assert.equal(rows[0].childCount, 1);
+  assert.deepEqual(rows.map((r) => r.depth), [0, 1, 2]);
+});
+
+test('membre devenu VM ignoré', () => {
+  const devices = [
+    dev('h', '192.168.1.10', { name: 'hote' }),
+    dev('v', '192.168.1.11', { name: 'vm', parentKey: 'h', groupId: 'g1' }),
+  ];
+  const rows = grp(devices, { expanded: new Set(['h']) });
+  assert.equal(rows.some((r) => r.group), false);
+  assert.equal(rows.find((r) => r.device?.key === 'v').depth, 1);
+});
+
+test('recherche par nom de groupe', () => {
+  const rows = grp(esps(), { query: 'esp' });
+  assert.equal(rows[0].group.id, 'g1');
+  assert.equal(rows[0].forcedOpen, true);
+  assert.equal(rows.filter((r) => r.depth === 1).length, 3);
+});
+
+test('recherche sur un seul membre', () => {
+  const rows = grp(esps(), { query: 'capteur-2' });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].device.key, 'e2');
+  assert.equal(rows[0].forcedOpen, true);
+});
+
+test('filtre en ligne : groupe hors ligne masqué', () => {
+  const devices = esps().map((d) => (d.groupId ? { ...d, online: false } : d));
+  const rows = grp(devices, { filter: 'online', expanded: new Set(['group:g1']) });
+  assert.equal(rows.some((r) => r.group), false);
+  assert.equal(rows.length, 1);
+});
+
+test('groupId inconnu : racine normale', () => {
+  const rows = grp([dev('x', '192.168.1.5', { groupId: 'zz' })]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].depth, 0);
+  assert.equal(rows[0].group, undefined);
+});
+
+test('matches : nom de groupe', () => {
+  assert.equal(matches({ name: 'a' }, 'esp', 'ESP'), true);
+  assert.equal(matches({ name: 'a' }, 'esp'), false);
+});
