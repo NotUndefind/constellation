@@ -2,6 +2,7 @@
 
 pub mod arp;
 pub mod group;
+pub mod groups;
 pub mod icmp;
 pub mod iface;
 pub mod kind;

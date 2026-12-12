@@ -42,17 +42,37 @@ export function dragKeys(key, selected) {
 }
 
 /**
+ * Mode par défaut d'un nouveau groupe : 'host' si la sélection contient un hyperviseur
+ * (hostOf) ou un appareil qui a déjà des machines rangées dessous, sinon 'free'.
+ */
+export function defaultGroupMode(keys, devices) {
+  const byKey = new Map(devices.map((d) => [d.key, d]));
+  const parents = new Set(devices.filter((d) => d.parentKey).map((d) => d.parentKey));
+  const isHost = keys.some((k) => byKey.get(k)?.hostOf || parents.has(k));
+  return isHost ? 'host' : 'free';
+}
+
+/**
  * Que faire d'un dépôt ?
+ * - targetKey = { group: id } (en-tête d'un groupe libre) : ranger les racines dedans ;
  * - sur une ligne : grouper sous elle (ou sous son hôte si c'est une machine hébergée) ;
- * - targetKey = null (zone « sortir du groupe ») : dégrouper ceux qui sont rangés.
- * Renvoie { action: 'group', host, keys } | { action: 'ungroup', keys } | null.
+ * - targetKey = null (zone « sortir du groupe ») : dégrouper ceux qui sont rangés (hôte ou groupe libre).
+ * Renvoie { action: 'add-group', id, keys } | { action: 'group', host, keys } | { action: 'ungroup', keys } | null.
  */
 export function planDrop(keys, targetKey, devices) {
   if (!keys.length) return null;
   const byKey = new Map(devices.map((d) => [d.key, d]));
   if (targetKey == null) {
-    const grouped = keys.filter((k) => byKey.get(k)?.parentKey);
+    const grouped = keys.filter((k) => byKey.get(k)?.parentKey || byKey.get(k)?.groupId);
     return grouped.length ? { action: 'ungroup', keys: grouped } : null;
+  }
+  if (typeof targetKey === 'object') {
+    // Une VM n'entre pas seule dans un groupe libre : seules les racines comptent.
+    const roots = keys.filter((k) => {
+      const d = byKey.get(k);
+      return d && !d.parentKey && d.groupId !== targetKey.group;
+    });
+    return roots.length ? { action: 'add-group', id: targetKey.group, keys: roots } : null;
   }
   const target = byKey.get(targetKey);
   if (!target) return null;

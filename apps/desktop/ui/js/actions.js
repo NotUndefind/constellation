@@ -69,8 +69,10 @@ export async function setIcon(key, icon) {
     const d = await api.setIcon(key, icon);
     state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
     emit('devices-changed', d);
+    return true;
   } catch (err) {
     toast(`Icône non enregistrée : ${err}`, 'red');
+    return false;
   }
 }
 
@@ -79,8 +81,10 @@ export async function setColor(key, color) {
     const d = await api.setColor(key, color);
     state.devices.set(d.key, { ...state.devices.get(d.key), ...d });
     emit('devices-changed', d);
+    return true;
   } catch (err) {
     toast(`Couleur non enregistrée : ${err}`, 'red');
+    return false;
   }
 }
 
@@ -105,6 +109,33 @@ export async function setParent(key, mode, host = null) {
   }
 }
 
+// ---------- Groupes libres ----------
+
+/** Applique le résultat d'une commande de groupe ({ groups, devices, ignored }) à l'état. */
+function applyGroupChange(change) {
+  state.groups = new Map(change.groups.map((g) => [g.id, g]));
+  for (const d of change.devices) state.devices.set(d.key, d);
+  const gone = state.selectedGroup && !state.groups.has(state.selectedGroup);
+  if (gone) state.selectedGroup = null;
+  emit('devices-changed', null);
+  if (gone) emit('selection-changed');
+  if (change.ignored?.length) {
+    const n = change.ignored.length;
+    toast(`${n} machine${n > 1 ? 's' : ''} hébergée${n > 1 ? 's' : ''} ignorée${n > 1 ? 's' : ''} : elles suivent leur hôte`, 'orange');
+  }
+  return change;
+}
+
+async function groupCall(call) {
+  try { return applyGroupChange(await call()); }
+  catch (err) { toast(`Groupe : ${err}`, 'red'); return null; }
+}
+
+export const createGroup = (name, icon, color, keys) => groupCall(() => api.createGroup(name, icon, color, keys));
+export const addToGroup = (id, keys) => groupCall(() => api.addToGroup(id, keys));
+export const updateGroup = (id, patch) => groupCall(() => api.updateGroup(id, patch));
+export const deleteGroup = (id) => groupCall(() => api.deleteGroup(id));
+
 /** Vide le tableau ; keepCustom garde les appareils personnalisés. */
 export async function clearDevices(keepCustom) {
   try {
@@ -113,6 +144,9 @@ export async function clearDevices(keepCustom) {
     state.devices = new Map(left.map((d) => [d.key, d]));
     state.selection = { keys: new Set(), anchor: null };
     state.selected = null;
+    // Les groupes vides disparaissent avec leurs appareils : le groupe sélectionné ne doit plus pointer dans le vide.
+    const groupGone = state.selectedGroup && !left.some((d) => d.groupId === state.selectedGroup);
+    if (groupGone) { state.groups.delete(state.selectedGroup); state.selectedGroup = null; }
     state.inspected.clear();
     emit('devices-changed', null);
     emit('selection-changed');

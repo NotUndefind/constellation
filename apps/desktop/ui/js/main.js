@@ -70,11 +70,19 @@ async function init() {
   on('settings-changed', applyTheme);
 
   for (const d of await api.knownDevices().catch(() => [])) state.devices.set(d.key, d);
+  for (const g of await api.knownGroups().catch(() => [])) state.groups.set(g.id, g);
 
   view = mountTable(document.getElementById('app'));
   on('toggle-inspector', () => view.toggleInspector());
 
   listen('device', (e) => onDevice(e.payload));
+  listen('groups', (e) => {
+    state.groups = new Map((e.payload || []).map((g) => [g.id, g]));
+    const gone = state.selectedGroup && !state.groups.has(state.selectedGroup);
+    if (gone) state.selectedGroup = null;
+    emit('devices-changed', null);
+    if (gone) emit('selection-changed');
+  });
   listen('scan', (e) => onScanEvent(e.payload));
   listen('scan-state', (e) => {
     const p = e.payload || {};

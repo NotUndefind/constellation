@@ -5,8 +5,10 @@ import { state, on, emit } from '../store.js';
 import { h, fill, svgIcon, button, pill, kindGlyph, copyText, openSheet, statusDot, toast, spinner as spinnerEl } from '../ui.js';
 import { formatLatency, relativeDate, fullDate } from '../format.js';
 import { childrenOf, ipSpan } from '../table-model.js';
-import { updateDevice, forgetDevice, setParent, inspectDevice } from '../actions.js';
-import { openIconPicker } from './icon-picker.js';
+import { updateDevice, forgetDevice, setParent, inspectDevice, updateGroup, deleteGroup } from '../actions.js';
+import { openIconPicker, openAppearance } from './icon-picker.js';
+import { iconSet } from '../icons.js';
+import { colorFor } from '../appearance.js';
 
 function infoRow(key, value, { copy, mono, extra } = {}) {
   const empty = value == null || value === '';
@@ -71,8 +73,79 @@ function parentPicker(d, all) {
   return h('span', { class: 'select-wrap' }, sel);
 }
 
+const GROUP_ICON = 'boxes';
+
+/** Pastille de l'icône d'un groupe libre (icône et couleur personnalisées, sinon boîtes grises). */
+function groupGlyph(g, size) {
+  const c = colorFor({ customColor: g.color });
+  return h('span', { class: 'kind-glyph', style: `--s:${size}px;--g-light:${c.light};--g-dark:${c.dark}`, 'aria-hidden': 'true',
+    html: iconSet().svg(g.icon || GROUP_ICON, Math.round(size * 0.6), 1.75) });
+}
+
+/** Fenêtre Apparence d'un groupe : chaque choix est enregistré tout de suite ("" = retour au défaut). */
+function openGroupAppearance(g) {
+  const live = () => state.groups.get(g.id) || g;
+  return openAppearance({
+    title: `Apparence de « ${g.name} »`,
+    label: 'Apparence du groupe',
+    icon: g.icon || null,
+    color: g.color || null,
+    defaultIcon: GROUP_ICON,
+    autoColorLabel: colorFor({}).label,
+    read: () => ({ icon: live().icon || null, color: live().color || null }),
+    onIcon: async (name) => !!(await updateGroup(g.id, { icon: name || '' })),
+    onColor: async (name) => !!(await updateGroup(g.id, { color: name || '' })),
+    preview: () => groupGlyph(live(), 52),
+  });
+}
+
 export function mountInspector(el) {
+  /** Panneau d'un groupe libre : nom éditable, apparence, membres, suppression. */
+  function renderGroup(g) {
+    const members = [...state.devices.values()].filter((d) => d.groupId === g.id && !d.parentKey).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const online = members.filter((d) => d.online).length;
+    const tone = members.length && online === members.length ? 'green' : online > 0 ? 'orange' : 'neutral';
+
+    const nameInput = h('input', { class: 'field-input insp-name-input', type: 'text', value: g.name, 'aria-label': 'Nom du groupe', autocomplete: 'off', spellcheck: false });
+    const commit = async () => {
+      const name = nameInput.value.trim();
+      // Rien à enregistrer : on rattrape les rafraîchissements ignorés pendant la saisie.
+      if (!name || name === g.name) { nameInput.value = g.name; render(); return; }
+      if (!(await updateGroup(g.id, { name }))) { nameInput.value = g.name; render(); return; }
+      nameInput.value = state.groups.get(g.id)?.name ?? g.name;
+    };
+    nameInput.addEventListener('blur', commit);
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); }
+      if (e.key === 'Escape') { e.preventDefault(); nameInput.value = g.name; nameInput.blur(); }
+    });
+
+    const head = h('header', { class: 'insp-head' },
+      h('button', { type: 'button', class: 'glyph-btn', title: 'Changer l\'icône et la couleur', 'aria-label': 'Changer l\'icône et la couleur', onClick: () => openGroupAppearance(g) }, groupGlyph(g, 44)),
+      h('div', { style: 'min-width:0' }, nameInput,
+        h('div', { class: 'insp-sub' }, h('span', null, 'Groupe sans hôte'), pill(`${online}/${members.length} en ligne`, tone))),
+      h('div', { class: 'insp-actions' },
+        h('button', { type: 'button', class: 'icon-btn', title: 'Fermer (⌘D)', 'aria-label': 'Fermer le détail', onClick: () => emit('toggle-inspector') }, svgIcon('close'))));
+
+    const list = group('Appareils du groupe', members.length
+      ? h('div', null, members.map((k) => h('div', { class: 'child-row', role: 'button', tabIndex: 0, title: 'Voir le détail', onClick: () => emit('select', k.key), onKeydown: (e) => { if (e.key === 'Enter') emit('select', k.key); } },
+        statusDot(k.online), h('span', { class: 'child-name' }, k.name), h('span', { class: 'child-ip num' }, k.ip || '—'))))
+      : h('div', { class: 'site-row muted' }, 'Aucun appareil.'), members.length);
+
+    const foot = h('footer', { class: 'insp-foot' },
+      button('Apparence…', { iconName: 'edit', size: 'sm', onClick: () => openGroupAppearance(g) }),
+      button('Supprimer le groupe', { iconName: 'trash', size: 'sm', attrs: { class: 'btn btn--secondary btn--sm is-end' }, onClick: async () => {
+        // Aucun appareil n'est supprimé : pas de confirmation.
+        const n = members.length;
+        if (await deleteGroup(g.id)) toast(`Groupe supprimé, ${n} appareil${n > 1 ? 's' : ''} remis à la racine`, 'green');
+      } }));
+
+    fill(el, head, h('div', { class: 'insp-body' }, list), foot);
+  }
+
   function render() {
+    const g = state.selectedGroup && state.groups.get(state.selectedGroup);
+    if (g) { renderGroup(g); return; }
     const key = state.selected;
     const d = key && state.devices.get(key);
     if (!d) {
@@ -187,7 +260,11 @@ export function mountInspector(el) {
     if (state.selection.keys.size <= 1 && state.selected) inspectDevice(state.selected);
   });
   on('inspect-changed', (key) => { if (key === state.selected) render(); });
-  on('devices-changed', (d) => { if (!d || d.key === state.selected || d.parentKey === state.selected || state.devices.get(state.selected)?.parentKey === d.key) render(); });
+  on('devices-changed', (d) => {
+    // Panneau groupe : se rafraîchit à tout changement, sauf pendant la saisie du nom.
+    if (state.selectedGroup) { if (!document.activeElement?.classList.contains('insp-name-input')) render(); return; }
+    if (!d || d.key === state.selected || d.parentKey === state.selected || state.devices.get(state.selected)?.parentKey === d.key) render();
+  });
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && !document.querySelector('dialog[open]')) {
       const d = state.devices.get(state.selected);

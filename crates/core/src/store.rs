@@ -2,6 +2,7 @@
 //! `~/Library/Application Support/Constellation/`.
 //! Équivalent du `globalDevicesDict` de LanScan (noms et commentaires par MAC).
 
+use crate::groups::{self, Group, GroupChange};
 use crate::model::Device;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,6 +43,8 @@ pub enum ParentChoice {
 pub struct DeviceStore {
     #[serde(default)]
     pub devices: BTreeMap<String, Device>,
+    #[serde(default)]
+    pub groups: BTreeMap<String, Group>,
     #[serde(skip)]
     path: PathBuf,
 }
@@ -54,6 +57,7 @@ impl DeviceStore {
             d.online = false;
             d.latency_ms = None;
         }
+        s.prune_groups();
         s
     }
 
@@ -78,6 +82,7 @@ impl DeviceStore {
             seen.note = old.note.clone();
             seen.custom_icon = old.custom_icon.clone();
             seen.custom_color = old.custom_color.clone();
+            seen.group_id = old.group_id.clone();
             seen.first_seen = if old.first_seen > 0 { old.first_seen } else { now };
             macro_rules! keep { ($($f:ident),*) => { $( if seen.$f.is_none() { seen.$f = old.$f.clone(); } )* } }
             keep!(vendor, dns_name, mdns_name, mdns_instance, netbios_name, netbios_group, model, host_of, hypervisor, manual_parent, parent_key, web_host);
@@ -115,8 +120,7 @@ impl DeviceStore {
     pub fn set_icon(&mut self, key: &str, icon: Option<String>) -> Option<Result<Device, String>> {
         let d = self.devices.get_mut(key)?;
         if let Some(name) = icon.as_deref() {
-            let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if !ok {
+            if !groups::valid_icon(name) {
                 return Some(Err(format!("nom d'icône invalide : {name}")));
             }
         }
@@ -128,7 +132,7 @@ impl DeviceStore {
     pub fn set_color(&mut self, key: &str, color: Option<String>) -> Option<Result<Device, String>> {
         let d = self.devices.get_mut(key)?;
         if let Some(c) = color.as_deref() {
-            if c.is_empty() || c.len() > 24 || !c.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-') {
+            if !groups::valid_color(c) {
                 return Some(Err(format!("couleur invalide : {c}")));
             }
         }
@@ -169,16 +173,16 @@ impl DeviceStore {
     /// Choix manuel du rattachement. Renvoie l'appareil et tous ceux qui ont changé, ou None s'il est inconnu.
     pub fn set_parent(&mut self, key: &str, choice: ParentChoice) -> Option<Vec<Device>> {
         let d = self.devices.get_mut(key)?;
+        let mut touched = vec![key.to_string()];
         match choice {
             ParentChoice::Auto => { d.manual_parent = None; d.detached = false; }
             ParentChoice::None => { d.manual_parent = None; d.detached = true; }
-            ParentChoice::Host(h) => { d.manual_parent = Some(h); d.detached = false; }
+            // Un placement manuel sous une machine = quitter le groupe libre.
+            ParentChoice::Host(h) => { d.manual_parent = Some(h); d.detached = false; d.group_id = None; }
         }
-        let mut changed = self.regroup();
-        if !changed.iter().any(|c| c.key == key) {
-            changed.push(self.devices[key].clone());
-        }
-        Some(changed)
+        touched.extend(self.regroup().into_iter().map(|d| d.key));
+        touched.extend(self.prune_groups().into_iter().map(|d| d.key));
+        Some(self.current(touched))
     }
 
     /// Range plusieurs appareils sous `host` (choix manuel). L'hôte redevient une racine.
@@ -187,28 +191,37 @@ impl DeviceStore {
         let h = self.devices.get_mut(host)?;
         h.manual_parent = None;
         h.detached = false;
+        let mut touched = vec![host.to_string()];
         for k in keys.iter().filter(|k| k.as_str() != host) {
             if let Some(d) = self.devices.get_mut(k) {
                 d.manual_parent = Some(host.to_string());
                 d.detached = false;
+                if d.group_id.take().is_some() {
+                    touched.push(k.clone());
+                }
             }
         }
-        let mut changed = self.regroup();
-        if !changed.iter().any(|d| d.key == host) {
-            changed.push(self.devices[host].clone());
-        }
-        Some(changed)
+        touched.extend(self.regroup().into_iter().map(|d| d.key));
+        touched.extend(self.prune_groups().into_iter().map(|d| d.key));
+        Some(self.current(touched))
     }
 
     /// Sort ces appareils de leur groupe et empêche le regroupement automatique.
     pub fn ungroup(&mut self, keys: &[String]) -> Vec<Device> {
+        let mut touched = Vec::new();
         for k in keys {
             if let Some(d) = self.devices.get_mut(k) {
-                d.manual_parent = None;
-                d.detached = true;
+                if d.parent_key.is_some() {
+                    d.manual_parent = None;
+                    d.detached = true;
+                } else if d.group_id.take().is_some() {
+                    touched.push(k.clone());
+                }
             }
         }
-        self.regroup()
+        touched.extend(self.regroup().into_iter().map(|d| d.key));
+        touched.extend(self.prune_groups().into_iter().map(|d| d.key));
+        self.current(touched)
     }
 
     /// Vide la liste. Avec `keep_custom`, garde les appareils personnalisés (nom, description, icône,
@@ -219,14 +232,125 @@ impl DeviceStore {
             let hosts: std::collections::HashSet<String> = self.devices.values().filter_map(|d| d.manual_parent.clone()).collect();
             self.devices.retain(|k, d| {
                 d.custom_name.is_some() || d.note.is_some() || d.custom_icon.is_some() || d.custom_color.is_some()
-                    || d.manual_parent.is_some() || d.detached || hosts.contains(k)
+                    || d.manual_parent.is_some() || d.detached || d.group_id.is_some() || hosts.contains(k)
             });
         } else {
             self.devices.clear();
+            self.groups.clear();
         }
         self.mark_all_offline();
         self.regroup();
+        self.prune_groups();
         before - self.devices.len()
+    }
+
+    /// Appareils actuels pour ces clés, sans doublon ni clé inconnue.
+    fn current(&self, keys: Vec<String>) -> Vec<Device> {
+        let mut seen = std::collections::HashSet::new();
+        keys.into_iter().filter(|k| seen.insert(k.clone())).filter_map(|k| self.devices.get(&k).cloned()).collect()
+    }
+
+    // ---------- Groupes libres ----------
+
+    /// Groupes triés par nom (insensible à la casse).
+    pub fn groups(&self) -> Vec<Group> {
+        let mut v: Vec<Group> = self.groups.values().cloned().collect();
+        v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        v
+    }
+
+    fn new_group_id(&self) -> String {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        (0u32..).map(|n| format!("g-{ms}-{n}")).find(|id| !self.groups.contains_key(id)).expect("id libre")
+    }
+
+    /// Met ces appareils dans le groupe `id` (qui doit exister). Seuls les appareils racine sont admis.
+    fn assign_group(&mut self, id: &str, keys: &[String]) -> Result<GroupChange, String> {
+        let (ok, ignored): (Vec<&String>, Vec<&String>) =
+            keys.iter().partition(|k| self.devices.get(*k).is_some_and(|d| d.parent_key.is_none()));
+        if ok.is_empty() {
+            return Err("aucun appareil à la racine : les machines hébergées suivent leur hôte".into());
+        }
+        let mut touched = Vec::new();
+        for k in ok {
+            let d = self.devices.get_mut(k).expect("clé vérifiée");
+            if d.group_id.as_deref() != Some(id) {
+                d.group_id = Some(id.to_string());
+                touched.push(k.clone());
+            }
+        }
+        touched.extend(self.prune_groups().into_iter().map(|d| d.key));
+        Ok(GroupChange { groups: self.groups(), devices: self.current(touched), ignored: ignored.into_iter().cloned().collect() })
+    }
+
+    pub fn create_group(&mut self, name: &str, icon: Option<String>, color: Option<String>, keys: &[String]) -> Result<GroupChange, String> {
+        let name = groups::clean_name(name)?;
+        groups::check_icon(&icon)?;
+        groups::check_color(&color)?;
+        let id = self.new_group_id();
+        let backup = self.groups.clone();
+        self.groups.insert(id.clone(), Group { id: id.clone(), name, icon, color });
+        match self.assign_group(&id, keys) {
+            Ok(ch) => Ok(ch),
+            Err(e) => {
+                self.groups = backup;
+                Err(e)
+            }
+        }
+    }
+
+    pub fn add_to_group(&mut self, id: &str, keys: &[String]) -> Result<GroupChange, String> {
+        if !self.groups.contains_key(id) {
+            return Err("groupe inconnu".into());
+        }
+        self.assign_group(id, keys)
+    }
+
+    /// None = inchangé ; Some("") = remettre par défaut (null) pour icon/color.
+    pub fn update_group(&mut self, id: &str, name: Option<String>, icon: Option<String>, color: Option<String>) -> Result<GroupChange, String> {
+        if !self.groups.contains_key(id) {
+            return Err("groupe inconnu".into());
+        }
+        let name = name.map(|n| groups::clean_name(&n)).transpose()?;
+        let reset = |v: Option<String>| v.map(|s| if s.is_empty() { None } else { Some(s) });
+        let (icon, color) = (reset(icon), reset(color));
+        groups::check_icon(&icon.clone().flatten())?;
+        groups::check_color(&color.clone().flatten())?;
+        let g = self.groups.get_mut(id).expect("groupe vérifié");
+        if let Some(n) = name {
+            g.name = n;
+        }
+        if let Some(i) = icon {
+            g.icon = i;
+        }
+        if let Some(c) = color {
+            g.color = c;
+        }
+        Ok(GroupChange { groups: self.groups(), ..Default::default() })
+    }
+
+    /// Supprime le groupe ; ses membres reviennent à la racine (sans être détachés).
+    pub fn delete_group(&mut self, id: &str) -> Result<GroupChange, String> {
+        if self.groups.remove(id).is_none() {
+            return Err("groupe inconnu".into());
+        }
+        let touched: Vec<String> = self.prune_groups().into_iter().map(|d| d.key).collect();
+        Ok(GroupChange { groups: self.groups(), devices: self.current(touched), ignored: Vec::new() })
+    }
+
+    /// Efface les group_id qui pointent vers un groupe inexistant et supprime les groupes sans membre.
+    /// Renvoie les appareils modifiés.
+    pub fn prune_groups(&mut self) -> Vec<Device> {
+        let mut changed = Vec::new();
+        for d in self.devices.values_mut() {
+            if d.group_id.as_ref().is_some_and(|g| !self.groups.contains_key(g)) {
+                d.group_id = None;
+                changed.push(d.clone());
+            }
+        }
+        let used: std::collections::HashSet<&String> = self.devices.values().filter_map(|d| d.group_id.as_ref()).collect();
+        self.groups.retain(|id, _| used.contains(id));
+        changed
     }
 
     pub fn forget(&mut self, key: &str) -> bool {
@@ -402,6 +526,22 @@ mod tests {
         assert_eq!(s.devices["nas"].manual_parent, None);
         assert!(changed.iter().any(|d| d.key == "nas"));
         assert!(s.group_under("absent", &["c1".into()]).is_none());
+    }
+
+    #[test]
+    fn set_parent_host_leaves_the_free_group() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        for k in ["h", "a"] {
+            s.merge(seen(k, true), 1);
+        }
+        let ch = s.create_group("ESP", None, None, &["a".to_string()]).unwrap();
+        let id = ch.groups[0].id.clone();
+        assert_eq!(s.devices["a"].group_id.as_deref(), Some(id.as_str()));
+        let changed = s.set_parent("a", ParentChoice::Host("h".into())).unwrap();
+        assert_eq!(s.devices["a"].group_id, None);
+        assert_eq!(s.devices["a"].parent_key.as_deref(), Some("h"));
+        assert!(changed.iter().any(|d| d.key == "a" && d.group_id.is_none()));
+        assert!(s.groups().iter().all(|g| g.id != id), "le groupe vidé est supprimé");
     }
 
     #[test]

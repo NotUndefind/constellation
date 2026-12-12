@@ -116,6 +116,8 @@ tr.is-offline .kind-glyph { filter: grayscale(1); opacity: .5; }
 /* ---------- Inspecteur (détail) ---------- */
 .insp-head { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 16px 16px 12px; border-bottom: .5px solid var(--line); }
 .insp-name { font-family: var(--font-serif); font-size: 19px; font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+.insp-name-input { width: 100%; font-family: var(--font-serif); font-size: 19px; font-weight: 600; line-height: 1.15; padding: 2px 6px; margin-left: -6px; border-color: transparent; background: transparent; }
+.insp-name-input:hover, .insp-name-input:focus { border-color: var(--line-strong); background: var(--surface-2); }
 .insp-sub { margin-top: 3px; font-size: var(--fs-sm); color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 0 8px; }
 .insp-actions { display: flex; gap: 2px; align-self: start; }
 .insp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 20px; }
@@ -245,6 +247,8 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 
 /* ---------- Apparence : couleurs ---------- */
 .appearance-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.appearance-row { display: flex; align-items: center; gap: 10px; }
+.appearance-preview { display: inline-flex; }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .swatch {
   --g: var(--g-light, #6b655e);
@@ -313,3 +317,8 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 .scan-actions { display: flex; gap: 6px; flex: none; }
 .btn--clear { padding: 0 11px; color: var(--ink-2); }
 .btn--clear:hover:not(:disabled) { color: var(--red); background: var(--red-soft); border-color: transparent; }
+
+/* ---------- Groupes libres ---------- */
+.dtable tbody tr.is-free-group { cursor: default; }
+.dtable tbody tr.is-free-group .cell-name .name { font-weight: 600; }
+.dtable tbody tr.is-child.is-depth-2 td.c-name { padding-left: 36px; }

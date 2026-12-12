@@ -3,15 +3,15 @@
 import { api } from '../api.js';
 import { state, on, emit, currentRange, onlineCount, persistUi } from '../store.js';
 import { h, fill, svgIcon, button, spinner, statusDot, kindGlyph, pill, toast, openSheet } from '../ui.js';
-import { icon } from '../icons.js';
+import { icon, iconSet } from '../icons.js';
 import { formatCount, formatLatency, relativeDate, formatDuration } from '../format.js';
 import { buildRows } from '../table-model.js';
-import { startScan, stopScan, saveSettings, clearDevices, groupDevices, ungroupDevices } from '../actions.js';
+import { startScan, stopScan, saveSettings, clearDevices, groupDevices, ungroupDevices, addToGroup } from '../actions.js';
 import { mountInspector } from './inspector.js';
 import { COLUMNS, columnWidth, resizeColumn, resetColumn, clampInspector, INSPECTOR } from '../columns.js';
 import { openIconPicker } from './icon-picker.js';
 import { openSettings } from './settings.js';
-import { latencyTone } from '../appearance.js';
+import { latencyTone, colorFor } from '../appearance.js';
 import { nextSelection, dragKeys, planDrop } from '../selection.js';
 import { openGroupSheet, ungroupSelection } from './group-sheet.js';
 
@@ -150,8 +150,36 @@ export function mountTable(root) {
     const onlyIps = [...state.devices.values()].filter((x) => x.parentKey === row.device.key).every((x) => x.key.startsWith(prefix));
     return onlyIps ? `${n} IP` : `${n} machine${n > 1 ? 's' : ''}`;
   };
+  /** Identifiant d'une ligne : `group:<id>` pour un en-tête de groupe libre, sinon la clé de l'appareil. */
+  const rowId = (row) => (row.group ? `group:${row.group.id}` : row.device.key);
+  /** Ligne du <tr> (data-key ou data-group) → même identifiant que rowId. */
+  const trId = (tr) => (tr.dataset.group ? `group:${tr.dataset.group}` : tr.dataset.key);
+  const isTrSelected = (tr) => (tr.dataset.group ? state.selectedGroup === tr.dataset.group : state.selection.keys.has(tr.dataset.key));
+  const groupGlyph = (g, size) => {
+    const c = colorFor({ customColor: g.color });
+    return h('span', { class: 'kind-glyph', style: `--s:${size}px;--g-light:${c.light};--g-dark:${c.dark}`, 'aria-hidden': 'true',
+      html: iconSet().svg(g.icon || 'boxes', Math.round(size * 0.6), 1.75) });
+  };
+  /** Cellule d'un en-tête de groupe libre : seules l'état, le nom et l'étendue d'IP sont remplis. */
+  function groupCell(c, row) {
+    const g = row.group;
+    switch (c.key) {
+      case 'status': return h('td', { class: 'c-status' }, h('span', { class: 'cell-status' },
+        h('button', { type: 'button', class: 'twisty', 'aria-expanded': String(row.expanded), 'aria-label': row.expanded ? 'Replier' : 'Déplier', html: icon('chevron', 12), dataset: { toggle: `group:${g.id}` } })));
+      case 'name': {
+        const n = row.onlineChildren, m = row.childCount;
+        const tone = n === m ? 'green' : n > 0 ? 'orange' : 'neutral';
+        return h('td', { class: 'c-name', title: g.name }, h('span', { class: 'cell-name' },
+          groupGlyph(g, glyphSize()), h('span', { class: 'name-stack' }, h('span', { class: 'name' }, g.name)),
+          pill(`${n}/${m} en ligne`, tone)));
+      }
+      case 'ip': return h('td', { class: 'col-ip tnum', title: row.span }, row.span || '—');
+      default: return h('td', { class: `col-${c.key}` });
+    }
+  }
   const kindText = (d) => d.hostOf ? `Hôte ${d.hostOf}` : d.hypervisor && d.kind === 'virtualMachine' ? `Hébergée · ${d.hypervisor}` : d.kindLabel;
   function cell(c, row) {
+    if (row.group) return groupCell(c, row);
     const d = row.device;
     switch (c.key) {
       case 'status': {
@@ -202,17 +230,25 @@ export function mountTable(root) {
     const devices = [...state.devices.values()];
     rowsCache = buildRows(devices, {
       filter: state.filter, query: state.query, sort: state.sort, expanded: state.expanded,
-      showOffline: state.settings?.showOffline !== false,
+      showOffline: state.settings?.showOffline !== false, groups: [...state.groups.values()],
     });
     const cols = visibleCols();
     table.className = `dtable dtable--${density()}`;
     fill(tbody, rowsCache.map((row) => {
+      if (row.group) {
+        const g = row.group;
+        const gsel = state.selectedGroup === g.id;
+        return h('tr', {
+          class: ['is-group-head', 'is-free-group', gsel ? 'is-selected' : ''].filter(Boolean).join(' '),
+          dataset: { group: g.id }, 'aria-selected': String(gsel), 'aria-level': 1, 'aria-expanded': String(row.expanded),
+        }, cols.map((c) => cell(c, row)), h('td', { class: 'col-filler' }));
+      }
       const d = row.device;
       const isNew = !seen.has(d.key);
       seen.add(d.key);
       const selected = state.selection.keys.has(d.key);
       return h('tr', {
-        class: [d.online ? '' : 'is-offline', row.depth ? 'is-child' : '', row.last ? 'is-last-child' : '',
+        class: [d.online ? '' : 'is-offline', row.depth ? 'is-child' : '', row.depth > 1 ? 'is-depth-2' : '', row.last ? 'is-last-child' : '',
           row.childCount && row.expanded ? 'is-group-head' : '', selected ? 'is-selected' : '', isNew ? 'is-new' : ''].filter(Boolean).join(' '),
         dataset: { key: d.key }, 'aria-selected': String(selected), 'aria-level': row.depth + 1, draggable: 'true',
       }, cols.map((c) => cell(c, row)), h('td', { class: 'col-filler' }));
@@ -282,16 +318,32 @@ export function mountTable(root) {
 
   // ---------- Sélection ----------
   function select(key, { scroll = false, mods = {} } = {}) {
-    state.selection = nextSelection(state.selection, key, mods, rowsCache.map((r) => r.device.key));
+    // L'ordre des clés (⇧+clic) ne contient que des appareils : les en-têtes de groupe n'en font pas partie.
+    state.selection = nextSelection(state.selection, key, mods, rowsCache.filter((r) => r.device).map((r) => r.device.key));
     state.selected = state.selection.keys.has(key) ? key : [...state.selection.keys].pop() ?? null;
+    state.selectedGroup = null;
+    markSelection(scroll);
+    renderStatus();
+    emit('selection-changed');
+  }
+
+  /** Sélectionne un groupe libre (clic sur son en-tête) : plus aucun appareil sélectionné. */
+  function selectGroup(id, { scroll = false } = {}) {
+    state.selection = { keys: new Set(), anchor: null };
+    state.selected = null;
+    state.selectedGroup = id;
+    markSelection(scroll);
+    renderStatus();
+    emit('selection-changed');
+  }
+
+  function markSelection(scroll) {
     for (const tr of tbody.rows) {
-      const sel = state.selection.keys.has(tr.dataset.key);
+      const sel = isTrSelected(tr);
       tr.classList.toggle('is-selected', sel);
       tr.setAttribute('aria-selected', String(sel));
       if (sel && scroll) tr.scrollIntoView({ block: 'nearest' });
     }
-    renderStatus();
-    emit('selection-changed');
   }
 
   function toggle(key, open = !state.expanded.has(key)) {
@@ -305,31 +357,36 @@ export function mountTable(root) {
     const t = e.target.closest('[data-toggle]');
     if (t) { e.stopPropagation(); toggle(t.dataset.toggle); return; }
     const tr = e.target.closest('tr');
+    if (tr?.dataset.group) { selectGroup(tr.dataset.group); wrap.focus({ preventScroll: true }); return; }
     if (tr) { select(tr.dataset.key, { mods: { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey } }); wrap.focus({ preventScroll: true }); }
   });
   tbody.addEventListener('dblclick', (e) => {
     const tr = e.target.closest('tr');
-    if (tr && e.target.closest('.kind-glyph')) { const d = state.devices.get(tr.dataset.key); if (d) openIconPicker(d); return; }
-    const row = tr && rowsCache.find((r) => r.device.key === tr.dataset.key);
-    if (row?.childCount) toggle(row.device.key);
+    if (tr && !tr.dataset.group && e.target.closest('.kind-glyph')) { const d = state.devices.get(tr.dataset.key); if (d) openIconPicker(d); return; }
+    const row = tr && rowsCache.find((r) => rowId(r) === trId(tr));
+    if (row?.childCount) toggle(rowId(row));
     else if (tr) { state.inspector = true; persistUi(); renderToolbar(); }
   });
   wrap.addEventListener('keydown', (e) => {
     if (!rowsCache.length) return;
-    const i = rowsCache.findIndex((r) => r.device.key === state.selected);
+    const curId = state.selectedGroup ? `group:${state.selectedGroup}` : state.selected;
+    const i = rowsCache.findIndex((r) => rowId(r) === curId);
     const row = rowsCache[i];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const next = rowsCache[Math.min(rowsCache.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (next) select(next.device.key, { scroll: true, mods: { shift: e.shiftKey } });
-    } else if (e.key === 'ArrowRight' && row?.childCount) toggle(row.device.key, true);
+      if (next?.group) selectGroup(next.group.id, { scroll: true });
+      else if (next) select(next.device.key, { scroll: true, mods: { shift: e.shiftKey } });
+    } else if (e.key === 'ArrowRight' && row?.childCount) toggle(rowId(row), true);
     else if (e.key === 'ArrowLeft' && row) {
-      if (row.childCount && row.expanded) toggle(row.device.key, false);
-      else if (row.depth) select(row.device.parentKey, { scroll: true });
-    } else if (e.key === 'Enter' && row?.childCount) toggle(row.device.key);
+      if (row.childCount && row.expanded) toggle(rowId(row), false);
+      else if (row.device?.parentKey) select(row.device.parentKey, { scroll: true });
+      else if (row.device?.groupId && state.groups.has(row.device.groupId)) selectGroup(row.device.groupId, { scroll: true });
+    } else if (e.key === 'Enter' && row?.childCount) toggle(rowId(row));
     else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      state.selection = { keys: new Set(rowsCache.map((r) => r.device.key)), anchor: state.selected };
+      state.selectedGroup = null;
+      state.selection = { keys: new Set(rowsCache.filter((r) => r.device).map((r) => r.device.key)), anchor: state.selected };
       renderRows(); emit('selection-changed');
     } else if (e.key === 'Escape' && state.selection.keys.size > 1) {
       select(state.selected);
@@ -340,9 +397,11 @@ export function mountTable(root) {
   let dragging = [];
   const devicesList = () => [...state.devices.values()];
   const clearDropMarks = () => tbody.querySelectorAll('.is-drop-target').forEach((tr) => tr.classList.remove('is-drop-target'));
+  /** Cible de dépôt pour planDrop : { group } sur un en-tête de groupe libre, sinon la clé de l'appareil. */
+  const dropTarget = (tr) => (tr.dataset.group ? { group: tr.dataset.group } : tr.dataset.key);
   tbody.addEventListener('dragstart', (e) => {
     const tr = e.target.closest('tr');
-    if (!tr) return;
+    if (!tr || tr.dataset.group) return;
     dragging = dragKeys(tr.dataset.key, state.selection.keys);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', dragging.join(','));
@@ -357,17 +416,27 @@ export function mountTable(root) {
   tbody.addEventListener('dragover', (e) => {
     const tr = e.target.closest('tr');
     if (!tr || !dragging.length) return;
-    const plan = planDrop(dragging, tr.dataset.key, devicesList());
+    const plan = planDrop(dragging, dropTarget(tr), devicesList());
     clearDropMarks();
     if (!plan) { e.dataTransfer.dropEffect = 'none'; return; }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    tbody.querySelector(`tr[data-key="${CSS.escape(plan.host)}"]`)?.classList.add('is-drop-target');
+    const sel = plan.action === 'add-group' ? `tr[data-group="${CSS.escape(plan.id)}"]` : `tr[data-key="${CSS.escape(plan.host)}"]`;
+    tbody.querySelector(sel)?.classList.add('is-drop-target');
   });
   tbody.addEventListener('drop', async (e) => {
     const tr = e.target.closest('tr');
-    const plan = tr && planDrop(dragging, tr.dataset.key, devicesList());
+    const plan = tr && planDrop(dragging, dropTarget(tr), devicesList());
     endDrag();
+    if (plan?.action === 'add-group') {
+      e.preventDefault();
+      if (await addToGroup(plan.id, plan.keys)) {
+        emit('expand', `group:${plan.id}`);
+        const n = plan.keys.length;
+        toast(`${n} appareil${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} à « ${state.groups.get(plan.id)?.name ?? 'groupe'} »`, 'green');
+      }
+      return;
+    }
     if (plan?.action !== 'group') return;
     e.preventDefault();
     if (await groupDevices(plan.host, plan.keys)) {
@@ -467,7 +536,10 @@ export function mountTable(root) {
   on('density-changed', () => { renderRows(); });
   on('select', (key) => {
     const d = state.devices.get(key);
-    if (d?.parentKey && !state.expanded.has(d.parentKey)) { state.expanded.add(d.parentKey); persistUi(); renderRows(); }
+    // Déplie les ancêtres : hôte, puis groupe libre de l'appareil ou de son hôte.
+    const gid = d?.groupId || state.devices.get(d?.parentKey)?.groupId;
+    const need = [d?.parentKey, gid && `group:${gid}`].filter((k) => k && !state.expanded.has(k));
+    if (need.length) { need.forEach((k) => state.expanded.add(k)); persistUi(); renderRows(); }
     select(key, { scroll: true });
   });
 
