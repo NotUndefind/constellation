@@ -5,7 +5,7 @@ use crate::model::Device;
 use serde::{Deserialize, Serialize};
 
 /// Longueur maximale du nom d'un groupe, en caractères.
-const NOM_MAX: usize = 60;
+const NOM_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,7 +133,11 @@ mod tests {
         assert!(s.create_group("G", Some("Bad Icon".into()), None, &k(&["a"])).is_err());
         assert!(s.create_group("G", None, Some("Red;".into()), &k(&["a"])).is_err());
         assert!(s.create_group(&"x".repeat(200), None, None, &k(&["a"])).is_err());
+        assert!(s.create_group(&"x".repeat(65), None, None, &k(&["a"])).is_err());
         assert!(s.groups().is_empty());
+        s.create_group(&"x".repeat(64), None, None, &k(&["a"])).expect("64 caractères acceptés");
+        s.groups.clear();
+        s.devices.get_mut("a").unwrap().group_id = None;
         s.create_group("G", Some("cpu".into()), Some("indigo".into()), &k(&["a"])).unwrap();
         let id = s.devices["a"].group_id.clone().unwrap();
         s.update_group(&id, None, Some("".into()), None).unwrap();
