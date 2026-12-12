@@ -215,6 +215,7 @@ pub fn set_parent(app: AppHandle, state: State<AppState>, key: String, mode: Str
     for d in &changed {
         let _ = app.emit("device", d);
     }
+    let _ = app.emit("groups", s.groups());
     Ok(changed)
 }
 

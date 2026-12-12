@@ -173,16 +173,16 @@ impl DeviceStore {
     /// Choix manuel du rattachement. Renvoie l'appareil et tous ceux qui ont changé, ou None s'il est inconnu.
     pub fn set_parent(&mut self, key: &str, choice: ParentChoice) -> Option<Vec<Device>> {
         let d = self.devices.get_mut(key)?;
+        let mut touched = vec![key.to_string()];
         match choice {
             ParentChoice::Auto => { d.manual_parent = None; d.detached = false; }
             ParentChoice::None => { d.manual_parent = None; d.detached = true; }
-            ParentChoice::Host(h) => { d.manual_parent = Some(h); d.detached = false; }
+            // Un placement manuel sous une machine = quitter le groupe libre.
+            ParentChoice::Host(h) => { d.manual_parent = Some(h); d.detached = false; d.group_id = None; }
         }
-        let mut changed = self.regroup();
-        if !changed.iter().any(|c| c.key == key) {
-            changed.push(self.devices[key].clone());
-        }
-        Some(changed)
+        touched.extend(self.regroup().into_iter().map(|d| d.key));
+        touched.extend(self.prune_groups().into_iter().map(|d| d.key));
+        Some(self.current(touched))
     }
 
     /// Range plusieurs appareils sous `host` (choix manuel). L'hôte redevient une racine.
@@ -526,6 +526,22 @@ mod tests {
         assert_eq!(s.devices["nas"].manual_parent, None);
         assert!(changed.iter().any(|d| d.key == "nas"));
         assert!(s.group_under("absent", &["c1".into()]).is_none());
+    }
+
+    #[test]
+    fn set_parent_host_leaves_the_free_group() {
+        let mut s = DeviceStore::open(PathBuf::from("/nonexistent/x.json"));
+        for k in ["h", "a"] {
+            s.merge(seen(k, true), 1);
+        }
+        let ch = s.create_group("ESP", None, None, &["a".to_string()]).unwrap();
+        let id = ch.groups[0].id.clone();
+        assert_eq!(s.devices["a"].group_id.as_deref(), Some(id.as_str()));
+        let changed = s.set_parent("a", ParentChoice::Host("h".into())).unwrap();
+        assert_eq!(s.devices["a"].group_id, None);
+        assert_eq!(s.devices["a"].parent_key.as_deref(), Some("h"));
+        assert!(changed.iter().any(|d| d.key == "a" && d.group_id.is_none()));
+        assert!(s.groups().iter().all(|g| g.id != id), "le groupe vidé est supprimé");
     }
 
     #[test]

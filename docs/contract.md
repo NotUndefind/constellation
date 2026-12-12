@@ -35,7 +35,7 @@ Commandes Tauri (`invoke`) et événements (`listen`). Les champs sont en camelC
 | Événement | Contenu |
 |---|---|
 | `device` | `Device` complet (fusionné avec le nom perso et la note), à chaque découverte ou mise à jour |
-| `groups` | `Group[]` : liste complète des groupes, émise après tout changement de groupe (y compris `ungroup_devices`, `group_devices`, `forget_device`, `clear_devices`) |
+| `groups` | `Group[]` : liste complète des groupes, émise après tout changement de groupe (y compris `ungroup_devices`, `group_devices`, `set_parent`, `forget_device`, `clear_devices`) |
 | `scan` | `{ type: "started", range, total }` · `{ type: "phase", label, progress }` · `{ type: "finished", online, durationMs, cancelled }` · `{ type: "localNetworkDenied" }` |
 | `scan-state` | `{ running, live, range }` |
 

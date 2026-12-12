@@ -172,7 +172,10 @@ export async function invoke(cmd, args) {
       d.detached = args.mode === 'none';
       d.manualParent = args.mode === 'host' ? args.host : null;
       d.parentKey = args.mode === 'host' ? args.host : args.mode === 'none' ? null : (d.hypervisor ? '6c:2b:59:0a:1b:2c' : null);
-      return [{ ...d }];
+      if (args.mode === 'host') d.groupId = null;
+      const out = [args.key, ...pruneGroups()];
+      fire('groups', listGroups());
+      return [...new Set(out)].map((k) => ({ ...store.get(k) }));
     }
     case 'open_url': window.open(args.url, '_blank'); return null;
     case 'open_local_network_settings': return null;
