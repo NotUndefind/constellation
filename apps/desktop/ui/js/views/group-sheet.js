@@ -5,6 +5,9 @@ import { h, button, openSheet, kindGlyph, toast } from '../ui.js';
 import { suggestHost, defaultGroupMode } from '../selection.js';
 import { ipToInt } from '../table-model.js';
 import { groupDevices, ungroupDevices, createGroup, addToGroup } from '../actions.js';
+import { openAppearance } from './icon-picker.js';
+import { colorFor } from '../appearance.js';
+import { iconSet } from '../icons.js';
 
 export function openGroupSheet(keys) {
   const devices = [...state.devices.values()];
@@ -43,12 +46,30 @@ export function openGroupSheet(keys) {
     const freeList = h('ul', { class: 'group-list' }, chosen.map((d) =>
       h('li', { style: d.parentKey ? 'opacity:.55' : null }, kindGlyph(d, 20), h('span', { class: 'group-name' }, d.name),
         d.parentKey ? h('span', { class: 'group-ip' }, 'suit son hôte') : h('span', { class: 'group-ip num' }, d.ip || '—'))));
-    const syncTarget = () => { nameField.hidden = target.value !== ''; if (!nameField.hidden) nameInput.focus(); };
+    // Apparence du futur groupe : un brouillon local, appliqué à la création (aucun appel au moteur avant).
+    const draft = { icon: null, color: null };
+    const draftGlyph = (size) => {
+      const c = colorFor({ customColor: draft.color });
+      return h('span', { class: 'kind-glyph', style: `--s:${size}px;--g-light:${c.light};--g-dark:${c.dark}`, 'aria-hidden': 'true',
+        html: iconSet().svg(draft.icon || 'boxes', Math.round(size * 0.6), 1.75) });
+    };
+    const appearanceBtn = button('Icône et couleur…', { iconName: 'edit', size: 'sm', onClick: () => openAppearance({
+      title: 'Apparence du groupe', label: 'Apparence du groupe', icon: draft.icon, color: draft.color, defaultIcon: 'boxes', autoColorLabel: colorFor({}).label,
+      onIcon: (name) => { draft.icon = name || null; syncDraft(); },
+      onColor: (name) => { draft.color = name || null; syncDraft(); },
+      preview: () => draftGlyph(52),
+    }) });
+    const draftPreview = h('span', { class: 'appearance-preview' });
+    const syncDraft = () => draftPreview.replaceChildren(draftGlyph(20));
+    syncDraft();
+    const appearanceRow = h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Apparence'),
+      h('div', { class: 'appearance-row' }, draftPreview, appearanceBtn));
+    const syncTarget = () => { nameField.hidden = appearanceRow.hidden = target.value !== ''; if (!nameField.hidden) nameInput.focus(); };
     target.addEventListener('change', syncTarget);
     const freePane = h('div', null,
       h('p', { class: 'sheet-lead' }, 'Réunit des appareils dans un groupe nommé, sans machine hôte.'),
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'g-target' }, 'Ajouter à'), h('span', { class: 'select-wrap', style: 'width:100%' }, target)),
-      nameField, h('p', { class: 'field-label' }, 'Seront regroupés'), freeList);
+      nameField, appearanceRow, h('p', { class: 'field-label' }, 'Seront regroupés'), freeList);
 
     // --- Bascule Sans hôte / Avec hôte ---
     const seg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Type de groupe', style: 'margin-bottom:14px' });
@@ -78,10 +99,10 @@ export function openGroupSheet(keys) {
       const creating = target.value === '';
       const name = nameInput.value.trim();
       if (creating && !name) { toast('Donne un nom au groupe.', 'orange'); nameInput.focus(); return; }
-      const change = creating ? await createGroup(name, null, null, keys) : await addToGroup(target.value, keys);
+      const change = creating ? await createGroup(name, draft.icon, draft.color, keys) : await addToGroup(target.value, keys);
       if (!change) return;
       // Le groupe créé : celui que portent désormais les appareils renvoyés par le moteur.
-      const id = creating ? change.devices.find((d) => d.groupId)?.groupId : target.value;
+      const id = creating ? change.devices.find((d) => keys.includes(d.key) && d.groupId)?.groupId : target.value;
       const nom = state.groups.get(id)?.name ?? name;
       const n = keys.length - (change.ignored?.length ?? 0);
       if (id) emit('expand', 'group:' + id);

@@ -111,8 +111,10 @@ export async function setParent(key, mode, host = null) {
 function applyGroupChange(change) {
   state.groups = new Map(change.groups.map((g) => [g.id, g]));
   for (const d of change.devices) state.devices.set(d.key, d);
-  if (state.selectedGroup && !state.groups.has(state.selectedGroup)) state.selectedGroup = null;
+  const gone = state.selectedGroup && !state.groups.has(state.selectedGroup);
+  if (gone) state.selectedGroup = null;
   emit('devices-changed', null);
+  if (gone) emit('selection-changed');
   if (change.ignored?.length) {
     const n = change.ignored.length;
     toast(`${n} machine${n > 1 ? 's' : ''} hébergée${n > 1 ? 's' : ''} ignorée${n > 1 ? 's' : ''} : elles suivent leur hôte`, 'orange');
@@ -138,6 +140,9 @@ export async function clearDevices(keepCustom) {
     state.devices = new Map(left.map((d) => [d.key, d]));
     state.selection = { keys: new Set(), anchor: null };
     state.selected = null;
+    // Les groupes vides disparaissent avec leurs appareils : le groupe sélectionné ne doit plus pointer dans le vide.
+    const groupGone = state.selectedGroup && !left.some((d) => d.groupId === state.selectedGroup);
+    if (groupGone) { state.groups.delete(state.selectedGroup); state.selectedGroup = null; }
     state.inspected.clear();
     emit('devices-changed', null);
     emit('selection-changed');

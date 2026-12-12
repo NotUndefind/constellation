@@ -78,7 +78,10 @@ async function init() {
   listen('device', (e) => onDevice(e.payload));
   listen('groups', (e) => {
     state.groups = new Map((e.payload || []).map((g) => [g.id, g]));
+    const gone = state.selectedGroup && !state.groups.has(state.selectedGroup);
+    if (gone) state.selectedGroup = null;
     emit('devices-changed', null);
+    if (gone) emit('selection-changed');
   });
   listen('scan', (e) => onScanEvent(e.payload));
   listen('scan-state', (e) => {
