@@ -17,7 +17,9 @@ const SAMPLE = [
   ['a8:29:48:0c:1d:2e', '192.168.1.181', 'TP-Link', 'virtualMachine', 'Machine hébergée', { manualParent: '6c:2b:59:0a:1b:2c', parentKey: '6c:2b:59:0a:1b:2c', dnsName: 'homeassistant.home', latencyMs: 5.5 }],
   ['00:11:32:aa:bb:cc', '192.168.1.30', 'Synology', 'nas', 'Stockage réseau', { netbiosName: 'NAS-SALON', netbiosGroup: 'WORKGROUP', latencyMs: 1.4, customName: 'NAS du salon', note: 'Sauvegardes Time Machine et photos.', webUrl: 'https://192.168.1.30:5001', websites: [{ url: 'http://192.168.1.30:5000', port: 5000, https: false, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200, role: 'hidden' }, { url: 'https://192.168.1.30:5001', port: 5001, https: true, title: 'Synology DiskStation - NAS-SALON', server: 'nginx', status: 200, role: 'primary' }, { url: 'http://192.168.1.30:8096', port: 8096, https: false, title: 'Jellyfin', server: 'Kestrel', status: 200, role: 'other' }], services: [['_smb._tcp', 'Partage de fichiers (SMB)', 445], ['_adisk._tcp', 'Time Machine', 9], ['_http._tcp', 'Page web', 5000]] }],
   ['ec:71:db:3f:40:51', '192.168.1.101', 'Reolink', 'camera', 'Caméra', { latencyMs: 12 }],
-  ['1c:c3:ab:62:73:84', '192.168.1.69', 'Espressif', 'smartHome', 'Maison connectée', { mdnsName: 'prise-bureau.local.', latencyMs: 21, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
+  ['1c:c3:ab:62:73:84', '192.168.1.69', 'Espressif', 'smartHome', 'Maison connectée', { groupId: 'g-demo-esp', mdnsName: 'prise-bureau.local.', latencyMs: 21, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
+  ['1c:c3:ab:62:73:85', '192.168.1.70', 'Espressif', 'smartHome', 'Maison connectée', { groupId: 'g-demo-esp', mdnsName: 'prise-salon.local.', latencyMs: 18, services: [['_esphomelib._tcp', 'ESPHome', 6053]] }],
+  ['1c:c3:ab:62:73:86', '192.168.1.71', 'Espressif', 'smartHome', 'Maison connectée', { groupId: 'g-demo-esp', mdnsName: 'capteur-garage.local.', online: false, lastSeen: now() - 7200 }],
   ['f4:f5:d8:00:11:22', '192.168.1.45', 'Google', 'tv', 'TV / streaming', { mdnsName: 'Chromecast-Salon.local.', model: 'Chromecast Ultra', latencyMs: 9.8, services: [['_googlecast._tcp', 'Chromecast', 8009]] }],
   ['00:0e:58:aa:bb:01', '192.168.1.52', 'Sonos', 'speaker', 'Enceinte', { mdnsName: 'Sonos-Cuisine.local.', latencyMs: 6.2, services: [['_sonos._tcp', 'Sonos', 1443], ['_spotify-connect._tcp', 'Spotify Connect', 1400]] }],
   ['00:80:77:12:34:56', '192.168.1.60', 'Brother', 'printer', 'Imprimante', { mdnsName: 'Brother-HL-L2350.local.', latencyMs: 3.3, services: [['_ipp._tcp', 'Imprimante (IPP)', 631]] }],
@@ -30,7 +32,7 @@ function device([mac, ip, vendor, kind, kindLabel, extra]) {
   const d = {
     key: mac, ip, mac, vendor, kind, kindLabel, online: true, latencyMs: null, randomMac: false,
     isGateway: false, isSelf: false, dnsName: null, mdnsName: null, netbiosName: null, netbiosGroup: null,
-    model: null, customName: null, note: null, websites: [], hypervisor: null, hostOf: null, parentKey: null, manualParent: null, detached: false, customIcon: null, customColor: null, firstSeen: now() - 86400 * 12, lastSeen: now(), webUrl: null,
+    model: null, customName: null, note: null, websites: [], hypervisor: null, hostOf: null, parentKey: null, manualParent: null, detached: false, groupId: null, customIcon: null, customColor: null, firstSeen: now() - 86400 * 12, lastSeen: now(), webUrl: null,
     ...extra, services,
   };
   d.name = d.customName || d.mdnsName?.replace(/\.local\.?$/, '') || d.netbiosName || d.dnsName?.replace(/\.home$/, '') || (vendor ? `${kindLabel === 'Appareil' ? 'Appareil' : kindLabel} ${vendor}` : ip);
@@ -39,6 +41,43 @@ function device([mac, ip, vendor, kind, kindLabel, extra]) {
 }
 
 const store = new Map(SAMPLE.map((s) => { const d = device(s); return [d.key, d]; }));
+
+// Groupes libres (mêmes règles que le moteur : racines seulement, groupes vides supprimés).
+const groups = new Map([['g-demo-esp', { id: 'g-demo-esp', name: 'ESP Wi-Fi', icon: null, color: null }]]);
+const listGroups = () => [...groups.values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+let groupSeq = 0;
+
+/** Efface les groupId orphelins et supprime les groupes vides ; renvoie les clés modifiées. */
+function pruneGroups() {
+  const touched = [];
+  for (const d of store.values()) {
+    if (d.groupId && !groups.has(d.groupId)) { d.groupId = null; touched.push(d.key); }
+  }
+  const used = new Set([...store.values()].map((d) => d.groupId).filter(Boolean));
+  for (const id of [...groups.keys()]) if (!used.has(id)) groups.delete(id);
+  return touched;
+}
+
+/** Résultat d'une opération sur les groupes, et événements `device` / `groups` associés. */
+function groupChange(keys, ignored = []) {
+  const devices = [...new Set(keys)].map((k) => store.get(k)).filter(Boolean).map((d) => ({ ...d }));
+  devices.forEach((d) => fire('device', d));
+  fire('groups', listGroups());
+  return { groups: listGroups(), devices, ignored };
+}
+
+function assignGroup(id, keys) {
+  const ok = keys.filter((k) => store.get(k) && !store.get(k).parentKey);
+  const ignored = keys.filter((k) => !ok.includes(k));
+  if (!ok.length) throw 'aucun appareil à la racine : les machines hébergées suivent leur hôte';
+  const touched = [];
+  for (const k of ok) {
+    const d = store.get(k);
+    if (d.groupId !== id) { d.groupId = id; touched.push(k); }
+  }
+  touched.push(...pruneGroups());
+  return groupChange(touched, ignored);
+}
 
 function fire(event, payload) { handlers.get(event)?.forEach((fn) => fn({ payload })); }
 
@@ -74,16 +113,49 @@ export async function invoke(cmd, args) {
       d.name = d.customName || device(SAMPLE.find((s) => s[0] === d.key)).name;
       return { ...d };
     }
-    case 'forget_device': store.delete(args.key); return null;
+    case 'forget_device': { store.delete(args.key); const t = pruneGroups(); groupChange(t); return null; }
     case 'clear_devices': {
       for (const [k, d] of store) if (!args.keepCustom || !(d.customName || d.note || d.customIcon || d.customColor || d.manualParent)) store.delete(k);
+      pruneGroups();
+      fire('groups', listGroups());
       return [...store.values()].map((d) => ({ ...d, online: false }));
     }
     case 'inspect_device': { await new Promise((r) => setTimeout(r, 700)); return { ...store.get(args.key) }; }
     case 'set_icon': { const d = store.get(args.key); d.customIcon = args.icon; return { ...d }; }
     case 'set_color': { const d = store.get(args.key); d.customColor = args.color; return { ...d }; }
-    case 'group_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = args.host; d.parentKey = args.host; d.detached = false; out.push({ ...d }); } } return out; }
-    case 'ungroup_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = null; d.parentKey = null; d.detached = true; out.push({ ...d }); } } return out; }
+    case 'group_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = args.host; d.parentKey = args.host; d.detached = false; d.groupId = null; out.push({ ...d }); } } pruneGroups(); fire('groups', listGroups()); return out; }
+    case 'ungroup_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = null; d.parentKey = null; d.detached = true; out.push({ ...d }); } } pruneGroups(); fire('groups', listGroups()); return out; }
+    case 'known_groups': return listGroups();
+    case 'create_group': {
+      const name = String(args.name ?? '').trim();
+      if (!name) throw 'nom de groupe vide';
+      if ([...name].length > 64) throw 'nom de groupe trop long';
+      const id = `g-mock-${Date.now()}-${groupSeq++}`;
+      groups.set(id, { id, name, icon: args.icon || null, color: args.color || null });
+      try { return assignGroup(id, args.keys); } catch (e) { groups.delete(id); throw e; }
+    }
+    case 'add_to_group': {
+      if (!groups.has(args.id)) throw 'groupe inconnu';
+      return assignGroup(args.id, args.keys);
+    }
+    case 'update_group': {
+      const g = groups.get(args.id);
+      if (!g) throw 'groupe inconnu';
+      if ('name' in args && args.name != null) {
+        const n = String(args.name).trim();
+        if (!n) throw 'nom de groupe vide';
+        if ([...n].length > 64) throw 'nom de groupe trop long';
+        g.name = n;
+      }
+      if ('icon' in args && args.icon != null) g.icon = args.icon || null;
+      if ('color' in args && args.color != null) g.color = args.color || null;
+      fire('groups', listGroups());
+      return { groups: listGroups(), devices: [], ignored: [] };
+    }
+    case 'delete_group': {
+      if (!groups.delete(args.id)) throw 'groupe inconnu';
+      return groupChange(pruneGroups());
+    }
     case 'set_parent': {
       const d = store.get(args.key);
       d.detached = args.mode === 'none';

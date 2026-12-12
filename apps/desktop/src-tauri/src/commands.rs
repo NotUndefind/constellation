@@ -1,5 +1,6 @@
 //! Commandes appelées par l'interface (cf. docs/contract.md).
 
+use constellation_core::groups::{Group, GroupChange};
 use constellation_core::iface::{self, Interface};
 use constellation_core::model::Device;
 use constellation_core::range::IpRange;
@@ -170,10 +171,11 @@ pub fn set_color(state: State<AppState>, key: String, color: Option<String>) -> 
 
 /// Vide le tableau. `keep_custom` : garde les appareils personnalisés. Renvoie ce qui reste.
 #[tauri::command]
-pub fn clear_devices(state: State<AppState>, keep_custom: bool) -> Res<Vec<Device>> {
+pub fn clear_devices(app: AppHandle, state: State<AppState>, keep_custom: bool) -> Res<Vec<Device>> {
     let mut s = state.store.lock().unwrap();
     s.clear(keep_custom);
     s.save().map_err(|e| e.to_string())?;
+    let _ = app.emit("groups", s.groups());
     Ok(s.all())
 }
 
@@ -186,6 +188,7 @@ pub fn group_devices(app: AppHandle, state: State<AppState>, host: String, keys:
     for d in &changed {
         let _ = app.emit("device", d);
     }
+    let _ = app.emit("groups", s.groups());
     Ok(changed)
 }
 
@@ -198,6 +201,7 @@ pub fn ungroup_devices(app: AppHandle, state: State<AppState>, keys: Vec<String>
     for d in &changed {
         let _ = app.emit("device", d);
     }
+    let _ = app.emit("groups", s.groups());
     Ok(changed)
 }
 
@@ -221,7 +225,63 @@ pub fn forget_device(app: AppHandle, state: State<AppState>, key: String) -> Res
     for d in s.regroup() {
         let _ = app.emit("device", d);
     }
-    s.save().map_err(|e| e.to_string())
+    for d in s.prune_groups() {
+        let _ = app.emit("device", d);
+    }
+    s.save().map_err(|e| e.to_string())?;
+    let _ = app.emit("groups", s.groups());
+    Ok(())
+}
+
+// ---------- Groupes libres ----------
+
+#[tauri::command]
+pub fn known_groups(state: State<AppState>) -> Vec<Group> {
+    state.store.lock().unwrap().groups()
+}
+
+/// Sauvegarde, puis émet les appareils modifiés et la liste des groupes.
+fn publish(app: &AppHandle, s: &DeviceStore, change: &GroupChange) -> Res<()> {
+    s.save().map_err(|e| e.to_string())?;
+    for d in &change.devices {
+        let _ = app.emit("device", d);
+    }
+    let _ = app.emit("groups", &change.groups);
+    Ok(())
+}
+
+/// Crée un groupe avec ces appareils (racines seulement).
+#[tauri::command]
+pub fn create_group(app: AppHandle, state: State<AppState>, name: String, icon: Option<String>, color: Option<String>, keys: Vec<String>) -> Res<GroupChange> {
+    let mut s = state.store.lock().unwrap();
+    let change = s.create_group(&name, icon, color, &keys)?;
+    publish(&app, &s, &change)?;
+    Ok(change)
+}
+
+#[tauri::command]
+pub fn add_to_group(app: AppHandle, state: State<AppState>, id: String, keys: Vec<String>) -> Res<GroupChange> {
+    let mut s = state.store.lock().unwrap();
+    let change = s.add_to_group(&id, &keys)?;
+    publish(&app, &s, &change)?;
+    Ok(change)
+}
+
+/// Renomme ou restyle un groupe : None = inchangé, chaîne vide = valeur par défaut (icône, couleur).
+#[tauri::command]
+pub fn update_group(app: AppHandle, state: State<AppState>, id: String, name: Option<String>, icon: Option<String>, color: Option<String>) -> Res<GroupChange> {
+    let mut s = state.store.lock().unwrap();
+    let change = s.update_group(&id, name, icon, color)?;
+    publish(&app, &s, &change)?;
+    Ok(change)
+}
+
+#[tauri::command]
+pub fn delete_group(app: AppHandle, state: State<AppState>, id: String) -> Res<GroupChange> {
+    let mut s = state.store.lock().unwrap();
+    let change = s.delete_group(&id)?;
+    publish(&app, &s, &change)?;
+    Ok(change)
 }
 
 #[tauri::command]
