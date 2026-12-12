@@ -105,6 +105,31 @@ export async function setParent(key, mode, host = null) {
   }
 }
 
+// ---------- Groupes libres ----------
+
+/** Applique le résultat d'une commande de groupe ({ groups, devices, ignored }) à l'état. */
+function applyGroupChange(change) {
+  state.groups = new Map(change.groups.map((g) => [g.id, g]));
+  for (const d of change.devices) state.devices.set(d.key, d);
+  if (state.selectedGroup && !state.groups.has(state.selectedGroup)) state.selectedGroup = null;
+  emit('devices-changed', null);
+  if (change.ignored?.length) {
+    const n = change.ignored.length;
+    toast(`${n} machine${n > 1 ? 's' : ''} hébergée${n > 1 ? 's' : ''} ignorée${n > 1 ? 's' : ''} : elles suivent leur hôte`, 'orange');
+  }
+  return change;
+}
+
+async function groupCall(call) {
+  try { return applyGroupChange(await call()); }
+  catch (err) { toast(`Groupe : ${err}`, 'red'); return null; }
+}
+
+export const createGroup = (name, icon, color, keys) => groupCall(() => api.createGroup(name, icon, color, keys));
+export const addToGroup = (id, keys) => groupCall(() => api.addToGroup(id, keys));
+export const updateGroup = (id, patch) => groupCall(() => api.updateGroup(id, patch));
+export const deleteGroup = (id) => groupCall(() => api.deleteGroup(id));
+
 /** Vide le tableau ; keepCustom garde les appareils personnalisés. */
 export async function clearDevices(keepCustom) {
   try {

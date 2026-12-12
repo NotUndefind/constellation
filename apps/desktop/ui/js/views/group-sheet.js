@@ -45,7 +45,7 @@ export function openGroupSheet(keys) {
 }
 
 export async function ungroupSelection(keys) {
-  const grouped = keys.filter((k) => state.devices.get(k)?.parentKey);
+  const grouped = keys.filter((k) => state.devices.get(k)?.parentKey || state.devices.get(k)?.groupId);
   if (!grouped.length) { toast('Aucun appareil sélectionné n\'est dans un groupe.', 'orange'); return; }
   const n = await ungroupDevices(grouped);
   if (n) toast(`${n} appareil${n > 1 ? 's' : ''} sorti${n > 1 ? 's' : ''} de son groupe`, 'green');

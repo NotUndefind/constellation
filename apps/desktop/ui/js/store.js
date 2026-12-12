@@ -12,6 +12,10 @@ export const state = {
   query: '',
   filter: 'all', // 'all' | 'online' | 'offline'
   selected: null,
+  /** groupe libre sélectionné (clic sur son en-tête), exclusif avec `selected` */
+  selectedGroup: null,
+  /** groupes libres par id */
+  groups: new Map(),
   /** sélection multiple : { keys: Set, anchor } */
   selection: { keys: new Set(), anchor: null },
   density: saved.density || 'comfortable',

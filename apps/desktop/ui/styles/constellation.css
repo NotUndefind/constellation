@@ -313,3 +313,8 @@ body.is-resizing, body.is-resizing * { cursor: col-resize !important; user-selec
 .scan-actions { display: flex; gap: 6px; flex: none; }
 .btn--clear { padding: 0 11px; color: var(--ink-2); }
 .btn--clear:hover:not(:disabled) { color: var(--red); background: var(--red-soft); border-color: transparent; }
+
+/* ---------- Groupes libres ---------- */
+.dtable tbody tr.is-free-group { cursor: default; }
+.dtable tbody tr.is-free-group .cell-name .name { font-weight: 600; }
+.dtable tbody tr.is-child.is-depth-2 td.c-name { padding-left: 36px; }
