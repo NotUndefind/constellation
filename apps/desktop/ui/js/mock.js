@@ -115,7 +115,8 @@ export async function invoke(cmd, args) {
     }
     case 'forget_device': { store.delete(args.key); const t = pruneGroups(); groupChange(t); return null; }
     case 'clear_devices': {
-      for (const [k, d] of store) if (!args.keepCustom || !(d.customName || d.note || d.customIcon || d.customColor || d.manualParent)) store.delete(k);
+      if (!args.keepCustom) groups.clear();
+      for (const [k, d] of store) if (!args.keepCustom || !(d.customName || d.note || d.customIcon || d.customColor || d.manualParent || d.detached || d.groupId)) store.delete(k);
       pruneGroups();
       fire('groups', listGroups());
       return [...store.values()].map((d) => ({ ...d, online: false }));
@@ -124,7 +125,17 @@ export async function invoke(cmd, args) {
     case 'set_icon': { const d = store.get(args.key); d.customIcon = args.icon; return { ...d }; }
     case 'set_color': { const d = store.get(args.key); d.customColor = args.color; return { ...d }; }
     case 'group_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = args.host; d.parentKey = args.host; d.detached = false; d.groupId = null; out.push({ ...d }); } } pruneGroups(); fire('groups', listGroups()); return out; }
-    case 'ungroup_devices': { const out = []; for (const k of args.keys) { const d = store.get(k); if (d) { d.manualParent = null; d.parentKey = null; d.detached = true; out.push({ ...d }); } } pruneGroups(); fire('groups', listGroups()); return out; }
+    case 'ungroup_devices': {
+      const touched = [];
+      for (const k of args.keys) {
+        const d = store.get(k);
+        if (!d) continue;
+        if (d.parentKey) { d.manualParent = null; d.parentKey = null; d.detached = true; touched.push(k); }
+        else if (d.groupId) { d.groupId = null; touched.push(k); }
+      }
+      touched.push(...pruneGroups());
+      return groupChange(touched).devices;
+    }
     case 'known_groups': return listGroups();
     case 'create_group': {
       const name = String(args.name ?? '').trim();

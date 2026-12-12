@@ -33,3 +33,21 @@ test('le groupe de démo existe avec 3 appareils', async () => {
   const membres = (await invoke('known_devices')).filter((d) => d.groupId === esp.id);
   assert.equal(membres.length, 3);
 });
+
+test('ungroup_devices retire le groupId sans détacher', async () => {
+  const ch = await invoke('create_group', { name: 'U', keys: [RACINES[0]] });
+  const out = await invoke('ungroup_devices', { keys: [RACINES[0]] });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].groupId, null);
+  assert.equal(out[0].detached, false);
+  assert.ok(!(await invoke('known_groups')).some((g) => g.id === ch.devices[0].groupId));
+});
+
+test('clear_devices keepCustom garde un membre de groupe, sinon vide les groupes', async () => {
+  await invoke('create_group', { name: 'K', keys: [RACINES[0]] });
+  const restants = await invoke('clear_devices', { keepCustom: true });
+  assert.ok(restants.some((d) => d.key === RACINES[0] && d.groupId));
+  assert.ok((await invoke('known_groups')).some((g) => g.name === 'K'));
+  await invoke('clear_devices', { keepCustom: false });
+  assert.equal((await invoke('known_groups')).length, 0);
+});
