@@ -24,6 +24,7 @@
 - **Icône personnalisable** pour chaque appareil, parmi les 2 177 icônes [Lucide](https://lucide.dev) (recherche en français ou en anglais) : clic sur l'icône dans le détail, ou double-clic dans le tableau.
 - **Inspecteur de détail** (`⌘D`) : noms Bonjour / Windows (NetBIOS) / DNS, modèle, services (AirPlay, Chromecast, SMB, page web…), historique.
 - **Regroupement par machine** : les machines hébergées (VM, LXC, conteneurs) sont rangées sous leur serveur, en arbre (voir plus bas). Sélection multiple (⌘+clic, ⇧+clic) puis `⌘G` pour grouper à la main, ou **glisser-déposer** d'une ligne (ou de la sélection) sur une machine, et sur la zone « Déposer ici pour sortir du groupe » en haut du tableau pour la retirer.
+- **Groupes libres** : un groupe nommé, sans machine hôte, pour ranger des appareils qui vont ensemble (capteurs, prises…), avec icône et couleur. L'en-tête indique « n/m en ligne », la recherche trouve aussi par nom de groupe, on dépose des lignes directement sur l'en-tête, et on édite le groupe (nom, icône, couleur, membres) dans l'inspecteur.
 - **Icône et couleur** de chaque appareil au choix (16 couleurs ; la fenêtre reste ouverte après un choix, Échap ou clic à côté pour la fermer), densité du tableau Confortable ou Compacte.
 - **Nom perso et description**, gardés par adresse MAC entre les scans.
 - **Appareils hors ligne mémorisés** (« vu il y a 2 h »), recherche et filtres.
@@ -38,7 +39,7 @@
 | `⌘E` | Renommer |
 | `⌘D` | Afficher le détail |
 | `⌘,` | Réglages |
-| `⌘G` / `⇧⌘G` | Grouper la sélection sous une machine / la dégrouper |
+| `⌘G` / `⇧⌘G` | Grouper la sélection (sans hôte ou sous une machine) / la sortir de son groupe |
 | `⌘+clic`, `⇧+clic`, `⇧↑↓` | Sélection multiple |
 
 ## Captures
@@ -120,6 +121,7 @@ crates/core/          moteur de scan (sans interface)
   src/virt.rs         reconnaissance des hyperviseurs
   src/web.rs          sites web des appareils (ports, titres, nom DNS vérifié)
   src/group.rs        regroupement hôte → machines hébergées
+  src/groups.rs       groupes libres (nom, icône, couleur, validation)
   src/scanner.rs      orchestration du scan
   src/store.rs        mémoire des appareils + réglages (JSON)
 apps/desktop/         app Tauri : src-tauri/ (commandes) + ui/ (HTML/CSS/JS sans build)
