@@ -32,7 +32,7 @@
 
 ---
 
-### Tâche 1 : modèle et règles côté core
+### Task 1: modèle et règles côté core
 
 **Fichiers :**
 - Créer : `crates/core/src/groups.rs` (type `Group`, validation, génération d'id, tests)
@@ -102,7 +102,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 2 : commandes Tauri, contrat, mock
+### Task 2: commandes Tauri, contrat, mock
 
 **Fichiers :**
 - Modifier : `apps/desktop/src-tauri/src/commands.rs`, `apps/desktop/src-tauri/src/lib.rs`
@@ -133,7 +133,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 3 : lignes du tableau (`table-model.js`)
+### Task 3: lignes du tableau (`table-model.js`)
 
 **Fichiers :** modifier `apps/desktop/ui/js/table-model.js` et tester dans `apps/desktop/ui/tests/table-model.test.js`.
 
@@ -164,7 +164,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 4 : glisser-déposer et choix du mode (`selection.js`)
+### Task 4: glisser-déposer et choix du mode (`selection.js`)
 
 **Fichiers :** modifier `apps/desktop/ui/js/selection.js` et tester dans `apps/desktop/ui/tests/selection.test.js`.
 
@@ -182,7 +182,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 5 : état, actions et rendu du tableau
+### Task 5: état, actions et rendu du tableau
 
 **Fichiers :** modifier `ui/js/store.js` (`state.groups = new Map()`), `ui/js/main.js` (`knownGroups()` au démarrage, `listen('groups')` → remplace `state.groups` puis `emit('devices-changed', null)`), `ui/js/actions.js`, `ui/js/views/table.js`, `ui/styles/app.css`.
 
@@ -201,7 +201,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 6 : fenêtre ⌘G avec toggle Sans hôte / Avec hôte
+### Task 6: fenêtre ⌘G avec toggle Sans hôte / Avec hôte
 
 **Fichiers :** modifier `apps/desktop/ui/js/views/group-sheet.js`.
 
@@ -219,7 +219,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 7 : panneau groupe dans l'inspecteur et fenêtre Apparence générique
+### Task 7: panneau groupe dans l'inspecteur et fenêtre Apparence générique
 
 **Fichiers :** modifier `ui/js/views/icon-picker.js`, `ui/js/views/inspector.js`, et les appels existants de `openIconPicker`.
 
@@ -238,7 +238,7 @@ pub fn prune_groups(&mut self) -> Vec<Device>;
 
 ---
 
-### Tâche 8 : vérification finale dans l'app
+### Task 8: vérification finale dans l'app
 
 - [ ] `./script/build.sh --bundles app`, ouvrir l'.app, scanner le vrai réseau. Créer « ESP Wi-Fi » avec les 3 ESP, relancer un scan et vérifier que le groupe est toujours là. Quitter puis rouvrir l'app et vérifier encore.
 - [ ] Mettre à jour `README.md` (section raccourcis : ⌘G) si elle décrit le groupement.
