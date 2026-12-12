@@ -49,7 +49,7 @@
   <img src="docs/screenshots/03-apparence.png" alt="Couleur et icône d'un appareil" width="49%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/04-grouper.png" alt="Grouper sous une machine" width="49%">
+  <img src="docs/screenshots/04-grouper.png" alt="Grouper : groupe libre sans hôte ou sous une machine" width="49%">
   <img src="docs/screenshots/05-reglages.png" alt="Réglages" width="49%">
 </p>
 
