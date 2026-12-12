@@ -54,7 +54,7 @@ test('hôte proposé : un enfant sélectionné pointe vers son hôte actuel', ()
   assert.equal(suggestHost([], devices), null);
 });
 
-import { planDrop, dragKeys } from '../js/selection.js';
+import { planDrop, dragKeys, defaultGroupMode } from '../js/selection.js';
 
 const net = () => [
   { key: 'host', ip: '10.0.0.1' },
@@ -92,4 +92,37 @@ test('la cible fait partie du lot : elle devient l’hôte des autres', () => {
 test('zone « sortir du groupe » : seulement ceux qui sont rangés', () => {
   assert.deepEqual(planDrop(['vm', 'a'], null, net()), { action: 'ungroup', keys: ['vm'] });
   assert.equal(planDrop(['a'], null, net()), null);
+});
+
+const libre = () => [
+  { key: 'esp1', ip: '10.0.0.10' },
+  { key: 'esp2', ip: '10.0.0.11' },
+  { key: 'esp3', ip: '10.0.0.12' },
+  { key: 'host', ip: '10.0.0.1', hostOf: 'Proxmox' },
+  { key: 'vm', ip: '10.0.0.2', parentKey: 'host' },
+  { key: 'rangé', ip: '10.0.0.20', groupId: 'g1' },
+];
+
+test('planDrop sur en-tête de groupe', () => {
+  assert.deepEqual(planDrop(['esp1', 'esp2'], { group: 'g2' }, libre()), { action: 'add-group', id: 'g2', keys: ['esp1', 'esp2'] });
+  assert.equal(planDrop(['rangé'], { group: 'g1' }, libre()), null, 'déjà dans ce groupe');
+});
+
+test('planDrop ignore les VM', () => {
+  assert.deepEqual(planDrop(['esp1', 'vm', 'rangé'], { group: 'g2' }, libre()), { action: 'add-group', id: 'g2', keys: ['esp1', 'rangé'] });
+  assert.equal(planDrop(['vm'], { group: 'g2' }, libre()), null, 'une VM seule : rien à ajouter');
+});
+
+test('planDrop null sort d’un groupe libre', () => {
+  assert.deepEqual(planDrop(['rangé', 'esp1'], null, libre()), { action: 'ungroup', keys: ['rangé'] });
+  assert.deepEqual(planDrop(['vm'], null, libre()), { action: 'ungroup', keys: ['vm'] });
+});
+
+test('defaultGroupMode free pour 3 ESP', () => {
+  assert.equal(defaultGroupMode(['esp1', 'esp2', 'esp3'], libre()), 'free');
+});
+
+test('defaultGroupMode host avec un hyperviseur', () => {
+  assert.equal(defaultGroupMode(['esp1', 'host'], libre()), 'host');
+  assert.equal(defaultGroupMode(['esp1', 'vm'], libre()), 'free', 'une VM seule ne fait pas un hôte');
 });
