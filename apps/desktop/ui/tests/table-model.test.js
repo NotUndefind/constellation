@@ -180,6 +180,15 @@ test('recherche par nom de groupe', () => {
   assert.equal(rows.filter((r) => r.depth === 1).length, 3);
 });
 
+test('recherche par nom de groupe : les VM d’un hôte membre restent dépliables', () => {
+  const devices = [
+    dev('h', '192.168.1.10', { name: 'hote', groupId: 'g1' }),
+    dev('v', '192.168.1.11', { name: 'vm', parentKey: 'h' }),
+  ];
+  const rows = grp(devices, { query: 'esp', expanded: new Set(['group:g1', 'h']) });
+  assert.ok(rows.some((r) => r.device?.key === 'v'));
+});
+
 test('recherche sur un seul membre', () => {
   const rows = grp(esps(), { query: 'capteur-2' });
   assert.equal(rows.length, 2);

@@ -102,7 +102,7 @@ function openGroupAppearance(g) {
 export function mountInspector(el) {
   /** Panneau d'un groupe libre : nom éditable, apparence, membres, suppression. */
   function renderGroup(g) {
-    const members = [...state.devices.values()].filter((d) => d.groupId === g.id).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const members = [...state.devices.values()].filter((d) => d.groupId === g.id && !d.parentKey).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
     const online = members.filter((d) => d.online).length;
     const tone = members.length && online === members.length ? 'green' : online > 0 ? 'orange' : 'neutral';
 

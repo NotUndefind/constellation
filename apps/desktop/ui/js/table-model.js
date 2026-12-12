@@ -91,7 +91,7 @@ export function buildRows(devices, options = {}) {
   // Entrée affichable (racine ou membre) ; null si ni elle ni ses VMs ne passent filtre et recherche.
   const entryOf = (root, groupName) => {
     const kids = (children.get(root.key) || []).slice().sort((a, b) => compare(a, b, 'ip', 1));
-    const kidsShown = kids.filter((k) => passStatus(k) && matches(k, query));
+    const kidsShown = kids.filter((k) => passStatus(k) && matches(k, query, groupName));
     const selfShown = passStatus(root) && matches(root, query, groupName);
     // Un hôte reste visible si une de ses VMs correspond (pour garder le contexte).
     if (!selfShown && !kidsShown.length) return null;
